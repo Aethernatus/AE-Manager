@@ -87,6 +87,37 @@ class QuickSignPreferences(context: Context) {
             .apply()
     }
 
+    fun loadThemeModeName(): String = prefs.getString(KEY_THEME_MODE, "SYSTEM") ?: "SYSTEM"
+
+    fun saveThemeModeName(name: String) {
+        prefs.edit().putString(KEY_THEME_MODE, name).apply()
+    }
+
+    fun loadDualPaneEnabled(defaultValue: Boolean = true): Boolean =
+        prefs.getBoolean(KEY_DUAL_PANE, defaultValue)
+
+    fun saveDualPaneEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DUAL_PANE, enabled).apply()
+    }
+
+    fun loadBookmarks(): List<Pair<String, String>> {
+        val raw = prefs.getString(KEY_BOOKMARKS, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val sep = line.indexOf('\t')
+                if (sep <= 0) null else line.substring(0, sep) to line.substring(sep + 1)
+            }
+            .toList()
+    }
+
+    fun saveBookmarks(items: List<Pair<String, String>>) {
+        val encoded = items.joinToString("\n") { (label, target) ->
+            "${label.replace('\t', ' ').replace('\n', ' ')}\t${target.replace('\n', ' ')}"
+        }
+        prefs.edit().putString(KEY_BOOKMARKS, encoded).apply()
+    }
+
     private fun getOrCreateMasterKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = ks.getKey(MASTER_KEY_ALIAS, null) as? SecretKey
@@ -137,6 +168,9 @@ class QuickSignPreferences(context: Context) {
         private const val KEY_V3 = "scheme_v3"
         private const val KEY_V4 = "scheme_v4"
         private const val KEY_ALIGN_16K = "align_so_16k"
+        private const val KEY_THEME_MODE = "app_theme_mode"
+        private const val KEY_DUAL_PANE = "dual_pane_enabled"
+        private const val KEY_BOOKMARKS = "file_manager_bookmarks"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val MASTER_KEY_ALIAS = "keyforge_quick_debug_master_aes"
 

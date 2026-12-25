@@ -297,6 +297,128 @@ object DexSmaliEngine {
         }
     }
 
+    /**
+     * Inspects raw DEX header fields (magic, version, file_size, SHA-1 signature, Adler32 checksum)
+     * plus structural counts via dexlib2.
+     */
+    fun inspectDexProperty(dexBytes: ByteArray): DexPropertyInfo {
+        require(dexBytes.size >= 112) { "Ukuran file DEX terlalu kecil (${dexBytes.size} B)." }
+        val magic = String(dexBytes, 0, 8, Charsets.US_ASCII).replace('\n', ' ').trim()
+        val version = String(dexBytes, 4, 3, Charsets.US_ASCII)
+        val bb = java.nio.ByteBuffer.wrap(dexBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val storedChecksum = bb.getInt(8).toLong() and 0xFFFFFFFFL
+        val storedSig = dexBytes.copyOfRange(12, 32).joinToString("") { "%02x".format(it) }
+        val storedFileSize = bb.getInt(32).toLong() and 0xFFFFFFFFL
+
+        val computedAdler = java.util.zip.Adler32().apply {
+            update(dexBytes, 12, dexBytes.size - 12)
+        }.value
+        val computedSig = java.security.MessageDigest.getInstance("SHA-1")
+            .apply { update(dexBytes, 32, dexBytes.size - 32) }
+            .digest()
+            .joinToString("") { "%02x".format(it) }
+
+        val dex = loadDex(dexBytes)
+        return DexPropertyInfo(
+            magic = magic,
+            version = version,
+            actualSizeBytes = dexBytes.size.toLong(),
+            headerFileSize = storedFileSize,
+            storedChecksumHex = "%08x".format(storedChecksum),
+            computedChecksumHex = "%08x".format(computedAdler),
+            storedSignatureHex = storedSig,
+            computedSignatureHex = computedSig,
+            isHeaderValid = storedFileSize == dexBytes.size.toLong() &&
+                storedChecksum == computedAdler &&
+                storedSig == computedSig,
+            classCount = dex.classSection.size,
+            methodCount = dex.methodSection.size,
+            fieldCount = dex.fieldSection.size,
+            stringCount = dex.stringSection.size,
+            typeCount = dex.typeSection.size
+        )
+    }
+
+    /**
+     * Recomputes and writes valid DEX `file_size`, SHA-1 `signature`, and Adler32 `checksum`
+     * header fields in place (safe post-patch repair).
+     */
+    fun repairDexHeader(dexBytes: ByteArray): ByteArray {
+        require(dexBytes.size >= 112) { "Ukuran file DEX terlalu kecil untuk diperbaiki." }
+        val out = dexBytes.copyOf()
+        val bb = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bb.putInt(32, out.size)
+        val sha1 = java.security.MessageDigest.getInstance("SHA-1")
+            .apply { update(out, 32, out.size - 32) }
+            .digest()
+        System.arraycopy(sha1, 0, out, 12, 20)
+        val adler = java.util.zip.Adler32().apply {
+            update(out, 12, out.size - 12)
+        }.value
+        bb.putInt(8, adler.toInt())
+        return out
+    }
+
+    /**
+     * Disassembles DEX classes to `.smali` files organized by package inside a ZIP archive.
+     */
+    fun exportDexToSmaliZip(
+        dexBytes: ByteArray,
+        outputZip: java.io.File,
+        classFilter: String = "",
+        maxClasses: Int = 1500
+    ): com.example.core.tools.FileOpResult<Int> {
+        return try {
+            val dex = loadDex(dexBytes)
+            val options = BaksmaliOptions()
+            val filter = classFilter.trim().lowercase()
+            var count = 0
+            outputZip.parentFile?.mkdirs()
+            java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(outputZip))).use { zos ->
+                for (cls in dex.classes) {
+                    if (filter.isNotEmpty() && !cls.type.lowercase().contains(filter)) continue
+                    val relPath = cls.type.removePrefix("L").removeSuffix(";") + ".smali"
+                    val sw = StringWriter()
+                    val bw = BaksmaliWriter(sw)
+                    ClassDefinition(options, cls).writeTo(bw)
+                    bw.flush()
+                    zos.putNextEntry(java.util.zip.ZipEntry(relPath))
+                    zos.write(sw.toString().toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                    count++
+                    if (count >= maxClasses) break
+                }
+            }
+            com.example.core.tools.FileOpResult.Success(
+                count,
+                "Dex2Smali selesai: $count class diekspor ke ${outputZip.name}."
+            )
+        } catch (e: Exception) {
+            com.example.core.tools.FileOpResult.Error("Gagal Dex2Smali: ${e.message ?: e::class.java.simpleName}")
+        }
+    }
+
+    /**
+     * Extracts referenced internal DEX class descriptors (`Lcom/...;`) present inside Smali text
+     * so users can jump straight to referenced classes that exist in the same DEX.
+     */
+    fun findJumpableClassDescriptors(
+        smaliSource: String,
+        availableDescriptors: Set<String>,
+        excludeDescriptor: String? = null
+    ): List<String> {
+        val pattern = Regex("""L[a-zA-Z0-9_/$]+;""")
+        val found = linkedSetOf<String>()
+        for (match in pattern.findAll(smaliSource)) {
+            val desc = match.value
+            if (desc != excludeDescriptor && availableDescriptors.contains(desc)) {
+                found.add(desc)
+                if (found.size >= 40) break
+            }
+        }
+        return found.toList()
+    }
+
     private fun loadDex(dexBytes: ByteArray): DexBackedDexFile {
         return DexBackedDexFile.fromInputStream(
             Opcodes.getDefault(),
@@ -310,3 +432,20 @@ object DexSmaliEngine {
         return store.data.copyOf(store.size)
     }
 }
+
+data class DexPropertyInfo(
+    val magic: String,
+    val version: String,
+    val actualSizeBytes: Long,
+    val headerFileSize: Long,
+    val storedChecksumHex: String,
+    val computedChecksumHex: String,
+    val storedSignatureHex: String,
+    val computedSignatureHex: String,
+    val isHeaderValid: Boolean,
+    val classCount: Int,
+    val methodCount: Int,
+    val fieldCount: Int,
+    val stringCount: Int,
+    val typeCount: Int
+)

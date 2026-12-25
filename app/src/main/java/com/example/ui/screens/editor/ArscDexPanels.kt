@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -350,18 +351,38 @@ fun DexStudioPanel(
     var tab by remember { mutableStateOf("classes") }
     var search by remember { mutableStateOf("") }
     var editingDexString by remember { mutableStateOf<String?>(null) }
+    val jumpHistory = remember { mutableStateListOf<String>() }
+    var showJumpBar by remember { mutableStateOf(true) }
+
+    val availableMap = remember(classes) { classes.associateBy { it.descriptor } }
 
     if (selectedClassDescriptor != null) {
+        val jumpable = remember(smaliText, selectedClassDescriptor, availableMap) {
+            com.example.core.editor.DexSmaliEngine.findJumpableClassDescriptors(
+                smaliSource = smaliText,
+                availableDescriptors = availableMap.keys,
+                excludeDescriptor = selectedClassDescriptor
+            )
+        }
         Column(modifier = modifier.fillMaxSize()) {
             Surface(color = cs.surface, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onCloseClass) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali ke daftar kelas")
+                    IconButton(onClick = {
+                        val prev = jumpHistory.removeLastOrNull()
+                        val prevCls = prev?.let { availableMap[it] }
+                        if (prevCls != null) {
+                            onOpenClass(prevCls)
+                        } else {
+                            jumpHistory.clear()
+                            onCloseClass()
+                        }
+                    }) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
                     }
                     Text(
                         text = selectedClassDescriptor.removePrefix("L").removeSuffix(";").substringAfterLast('/'),
@@ -372,11 +393,41 @@ fun DexStudioPanel(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (jumpable.isNotEmpty()) {
+                        TextButton(onClick = { showJumpBar = !showJumpBar }) {
+                            Text("Ref (${jumpable.size})")
+                        }
+                    }
                     Button(
                         onClick = onAssembleSmali,
                         modifier = Modifier.testTag("dex_assemble_button")
                     ) {
                         Text("Assemble")
+                    }
+                }
+            }
+            if (showJumpBar && jumpable.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(cs.surfaceContainerLow)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    jumpable.forEach { targetDesc ->
+                        val shortName = targetDesc.removePrefix("L").removeSuffix(";").substringAfterLast('/')
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                availableMap[targetDesc]?.let { nextCls ->
+                                    jumpHistory.add(selectedClassDescriptor)
+                                    onOpenClass(nextCls)
+                                }
+                            },
+                            label = { Text(shortName, maxLines = 1) }
+                        )
                     }
                 }
             }
@@ -396,19 +447,20 @@ fun DexStudioPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
                 selected = tab == "classes",
                 onClick = { tab = "classes" },
-                label = { Text("Kelas Smali (${classes.size})") },
+                label = { Text("Kelas (${classes.size})") },
                 leadingIcon = { Icon(Icons.Outlined.Code, null, modifier = Modifier.size(16.dp)) }
             )
             FilterChip(
                 selected = tab == "strings",
                 onClick = { tab = "strings" },
-                label = { Text("String Pool (${dexStrings.size})") },
+                label = { Text("Translation / Strings (${dexStrings.size})") },
                 leadingIcon = { Icon(Icons.Outlined.TextFields, null, modifier = Modifier.size(16.dp)) }
             )
         }

@@ -145,6 +145,66 @@ class EditorViewModel(
         }
     }
 
+    fun openLocalApkFile(file: File, displayName: String = file.name) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Membuka $displayName…", errorMessage = null) }
+            try {
+                val dest = File(repository.workspaceCacheDir, "active_${System.currentTimeMillis()}_${repository.sanitizeFileName(displayName)}")
+                withContext(Dispatchers.IO) { file.copyTo(dest, overwrite = true) }
+                val entries = withContext(Dispatchers.IO) { ApkWorkspaceEngine.listEntries(dest) }
+                overrides.clear()
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        apkName = displayName,
+                        apkWorkspaceFile = dest,
+                        apkEntries = entries,
+                        modifiedPaths = emptySet(),
+                        deletedPaths = emptySet(),
+                        activeDocument = null,
+                        statusMessage = "APK dimuat: ${entries.size} entri ditemukan."
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isBusy = false, errorMessage = "Gagal membuka APK: ${e.message}") }
+            }
+        }
+    }
+
+    fun openLocalStandaloneFile(file: File, displayName: String = file.name, forceBinaryMode: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Membuka $displayName…", errorMessage = null) }
+            try {
+                if (file.length() > 24L * 1024L * 1024L) {
+                    throw IllegalStateException("Ukuran file terlalu besar untuk dimuat langsung (>24 MB).")
+                }
+                val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                val content = if (forceBinaryMode) {
+                    withContext(Dispatchers.Default) {
+                        ActiveEditorContent.Binary(bytes, BinaryIntelEngine.inspect(bytes, displayName))
+                    }
+                } else {
+                    buildContentForBytes(bytes, displayName)
+                }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        activeDocument = ActiveDocument(
+                            title = displayName,
+                            subtitle = file.absolutePath,
+                            apkEntryPath = null,
+                            standaloneUri = Uri.fromFile(file),
+                            isDirty = false,
+                            content = content
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isBusy = false, errorMessage = "Gagal membuka file: ${e.message}") }
+            }
+        }
+    }
+
     fun closeApkWorkspace() {
         overrides.clear()
         _uiState.update {

@@ -117,6 +117,8 @@ fun CodeEditorPanel(
     var showFindReplace by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
+    var useRegex by remember { mutableStateOf(false) }
+    var ignoreCase by remember { mutableStateOf(true) }
     var replaceFeedback by remember { mutableStateOf<String?>(null) }
     var wordWrap by remember { mutableStateOf(false) }
 
@@ -318,47 +320,86 @@ fun CodeEditorPanel(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (replaceFeedback != null) {
-                            Text(
-                                text = replaceFeedback ?: "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = studio.verified,
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
+                        androidx.compose.material3.FilterChip(
+                            selected = useRegex,
+                            onClick = { useRegex = !useRegex },
+                            label = { Text("Regex") },
+                            modifier = Modifier.testTag("editor_regex_chip")
+                        )
+                        androidx.compose.material3.FilterChip(
+                            selected = !ignoreCase,
+                            onClick = { ignoreCase = !ignoreCase },
+                            label = { Text("Aa") },
+                            modifier = Modifier.testTag("editor_case_chip")
+                        )
+                        Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
                             if (findQuery.isNotEmpty()) {
-                                val idx = value.text.indexOf(findQuery, ignoreCase = true)
-                                if (idx >= 0) {
+                                val opts = if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
+                                val regex = runCatching {
+                                    if (useRegex) Regex(findQuery, opts) else Regex(Regex.escape(findQuery), opts)
+                                }.getOrElse {
+                                    replaceFeedback = "Regex error: ${it.message}"
+                                    return@TextButton
+                                }
+                                val start = (value.selection.end).coerceIn(0, value.text.length)
+                                val match = regex.find(value.text, start) ?: regex.find(value.text, 0)
+                                if (match != null) {
                                     value = value.copy(
-                                        selection = androidx.compose.ui.text.TextRange(idx, idx + findQuery.length)
+                                        selection = androidx.compose.ui.text.TextRange(match.range.first, match.range.last + 1)
                                     )
-                                    replaceFeedback = "Ditemukan di indeks $idx"
+                                    val ln = value.text.take(match.range.first).count { it == '\n' } + 1
+                                    replaceFeedback = "Ditemukan di baris $ln"
                                 } else {
                                     replaceFeedback = "Tidak ditemukan"
                                 }
                             }
                         }) {
-                            Text("Cari")
+                            Text("Berikutnya")
                         }
                         Button(
                             onClick = {
-                                val (updated, count) = CodeTextEngine.replaceAll(value, findQuery, replaceQuery)
-                                if (count > 0) {
-                                    pushUndoAndUpdate(updated)
-                                    replaceFeedback = "$count diganti"
+                                if (findQuery.isEmpty()) return@Button
+                                if (useRegex) {
+                                    val opts = if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
+                                    val regex = runCatching { Regex(findQuery, opts) }.getOrElse {
+                                        replaceFeedback = "Regex error: ${it.message}"
+                                        return@Button
+                                    }
+                                    val matches = regex.findAll(value.text).count()
+                                    if (matches > 0) {
+                                        val replaced = runCatching { regex.replace(value.text, replaceQuery) }.getOrElse {
+                                            replaceFeedback = "Replace error: ${it.message}"
+                                            return@Button
+                                        }
+                                        pushUndoAndUpdate(TextFieldValue(replaced))
+                                        replaceFeedback = "$matches diganti (regex)"
+                                    } else {
+                                        replaceFeedback = "0 cocok"
+                                    }
                                 } else {
-                                    replaceFeedback = "0 cocok"
+                                    val (updated, count) = CodeTextEngine.replaceAll(value, findQuery, replaceQuery, ignoreCase)
+                                    if (count > 0) {
+                                        pushUndoAndUpdate(updated)
+                                        replaceFeedback = "$count diganti"
+                                    } else {
+                                        replaceFeedback = "0 cocok"
+                                    }
                                 }
                             },
                             modifier = Modifier.testTag("editor_replace_all_button")
                         ) {
                             Text("Ganti Semua")
                         }
+                    }
+                    if (replaceFeedback != null) {
+                        Text(
+                            text = replaceFeedback ?: "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = studio.verified
+                        )
                     }
                 }
             }
