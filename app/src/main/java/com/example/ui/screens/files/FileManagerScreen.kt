@@ -1,5 +1,7 @@
 package com.example.ui.screens.files
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -7,6 +9,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -86,8 +90,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.installer.ApkInstallerEngine
+import com.example.core.privileged.StorageAccessMode
+import com.example.core.privileged.StoragePermissionHelper
 import com.example.core.tools.FileManagerEngine
 import com.example.core.tools.FileSortMode
 import com.example.core.tools.ManagedFileEntry
@@ -145,6 +155,44 @@ fun FileManagerScreen(
     var mergeList by remember { mutableStateOf<List<ManagedFileEntry>?>(null) }
     var encryptTarget by remember { mutableStateOf<ManagedFileEntry?>(null) }
     var decryptTarget by remember { mutableStateOf<ManagedFileEntry?>(null) }
+    var chmodTarget by remember { mutableStateOf<ManagedFileEntry?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshPermissions()
+        viewModel.refreshBoth()
+    }
+
+    val requestAllFilesAccess: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            StoragePermissionHelper.openAllFilesAccessSettings(context)
+        } else {
+            legacyStoragePermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
+        }
+    }
+
+    val requestInstallPermission: () -> Unit = {
+        runCatching {
+            context.startActivity(ApkInstallerEngine.createUnknownSourcesSettingsIntent(context))
+        }
+    }
 
     val safFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.openSafFolder(context, uri)
@@ -153,6 +201,13 @@ fun FileManagerScreen(
         if (uri != null) {
             val name = SafFileHelper.getDisplayName(context, uri)
             viewModel.importFileToWorkspace(context, uri, name)
+        }
+    }
+
+    LaunchedEffect(state.pendingPermissionIntent) {
+        state.pendingPermissionIntent?.let { intent ->
+            runCatching { context.startActivity(intent) }
+            viewModel.consumePendingPermissionIntent()
         }
     }
 
@@ -181,7 +236,12 @@ fun FileManagerScreen(
                 drawerContainerColor = studio.dialogSurface,
                 modifier = Modifier.width(280.dp)
             ) {
-                Column(modifier = Modifier.fillMaxSize().padding(vertical = 12.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp)
+                ) {
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
@@ -189,10 +249,55 @@ fun FileManagerScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                     Text(
-                        text = "Dual-Pane & Arsip Utilitas",
+                        text = "Dual-Pane, Arsip, Shizuku & Root",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 10.dp))
+                    Text(
+                        text = "IZIN & MODE AKSES",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.FolderOpen,
+                        label = "Akses Semua File: ${if (state.hasAllFilesAccess) "Aktif" else "Aktifkan"}",
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            requestAllFilesAccess()
+                        }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Android,
+                        label = "Izin Install APK: ${if (state.canInstallPackages) "Aktif" else "Aktifkan"}",
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            requestInstallPermission()
+                        }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Memory,
+                        label = "Shizuku: ${state.shizukuStatus.label}",
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            val extRoot = StoragePermissionHelper.getExternalStorageRootPath()
+                            viewModel.openWithAccessMode("$extRoot/Android/data", StorageAccessMode.SHIZUKU)
+                        }
+                    )
+                    val rootLabel = when (state.rootAvailable) {
+                        true -> "Aktif (uid=0)"
+                        false -> "Tidak Tersedia"
+                        null -> "Cek & Buka /"
+                    }
+                    DrawerRow(
+                        icon = Icons.Outlined.Lock,
+                        label = "Root (su): $rootLabel",
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            viewModel.openWithAccessMode("/", StorageAccessMode.ROOT)
+                        }
                     )
                     HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 10.dp))
                     Text(
@@ -207,10 +312,18 @@ fun FileManagerScreen(
                             label = label,
                             onClick = {
                                 scope.launch { drawerState.close() }
-                                viewModel.navigateTo(state.activeSide, PaneLocation.LocalDir(path))
+                                viewModel.openSmartPath(state.activeSide, path)
                             }
                         )
                     }
+                    DrawerRow(
+                        icon = Icons.Outlined.Lock,
+                        label = "Root (/)",
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            viewModel.openWithAccessMode("/", StorageAccessMode.ROOT)
+                        }
+                    )
                     DrawerRow(
                         icon = Icons.Outlined.FolderOpen,
                         label = "Buka Folder Perangkat (SAF)",
@@ -382,6 +495,30 @@ fun FileManagerScreen(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
 
+                state.restrictedHintPath?.let { hintPath ->
+                    Surface(color = studio.paneActive, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Folder dibatasi Android. Buka lewat:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { viewModel.openWithAccessMode(hintPath, StorageAccessMode.SHIZUKU) }) {
+                                Text("Shizuku")
+                            }
+                            TextButton(onClick = { viewModel.openWithAccessMode(hintPath, StorageAccessMode.ROOT) }) {
+                                Text("Root")
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = studio.border)
+                }
+
                 HorizontalDivider(color = studio.border)
 
                 // Pane area (1 or 2 panes side-by-side)
@@ -518,19 +655,34 @@ fun FileManagerScreen(
         }
     }
 
-    // ZArchiver-simple quick popup on short tap of archive/APK/APKS
+    // ZArchiver-simple quick popup on short tap of archive/APK/APKS/XAPK/APKM
     quickArchiveEntry?.let { entry ->
         val options = buildList {
-            add(Triple("Lihat Isi", true) { viewModel.openEntryFolderOrArchive(state.activeSide, entry) })
-            add(Triple("Ekstrak di Sini", true) { viewModel.extractArchive(entry, toOppositePane = false) })
-            add(Triple("Ekstrak ke Panel Sebelah", true) { viewModel.extractArchive(entry, toOppositePane = true) })
+            if (ApkInstallerEngine.isInstallableFile(entry.name)) {
+                add(Triple("Install (${entry.name.substringAfterLast('.').uppercase()})", true) {
+                    viewModel.installPackageEntry(entry)
+                })
+            }
+            if (entry.accessMode == StorageAccessMode.STANDARD) {
+                add(Triple("Lihat Isi", true) { viewModel.openEntryFolderOrArchive(state.activeSide, entry) })
+                add(Triple("Ekstrak di Sini", true) { viewModel.extractArchive(entry, toOppositePane = false) })
+                add(Triple("Ekstrak ke Panel Sebelah", true) { viewModel.extractArchive(entry, toOppositePane = true) })
+            }
             if (entry.kind == ManagedFileKind.APK) {
-                add(Triple("Buka di APK Editor", true) { onOpenApkInEditor(File(entry.absolutePath), entry.name) })
-                add(Triple("Sign APK", true) { onSendToSign(File(entry.absolutePath), entry.name) })
-                add(Triple("Verifikasi Signature", true) { onSendToVerify(File(entry.absolutePath), entry.name) })
+                add(Triple("Buka di APK Editor", true) {
+                    viewModel.resolveEntryToLocalFile(entry) { file -> onOpenApkInEditor(file, entry.name) }
+                })
+                add(Triple("Sign APK", true) {
+                    viewModel.resolveEntryToLocalFile(entry) { file -> onSendToSign(file, entry.name) }
+                })
+                add(Triple("Verifikasi Signature", true) {
+                    viewModel.resolveEntryToLocalFile(entry) { file -> onSendToVerify(file, entry.name) }
+                })
             }
             if (FileManagerEngine.isSplitBundle(entry.name)) {
-                add(Triple("Gabung Split APK (.apks/.xapk)", true) { onSendToSplitMerger(File(entry.absolutePath)) })
+                add(Triple("Gabung Split APK (.apks/.xapk)", true) {
+                    viewModel.resolveEntryToLocalFile(entry) { file -> onSendToSplitMerger(file) }
+                })
             }
         }
         MtOptionListDialog(
@@ -584,19 +736,39 @@ fun FileManagerScreen(
         val selected = activeEntriesOrSingle(entry)
         MtOptionListDialog(
             title = "Tools",
-            options = listOf(
-                Triple("Split file", !entry.isDirectory) { splitTarget = entry },
-                Triple("Merge files (${selected.size})", selected.size >= 2) { mergeList = selected },
-                Triple("Encrypt file (AES-256)", !entry.isDirectory) { encryptTarget = entry },
-                Triple("Decrypt file (.kfenc)", !entry.isDirectory) { decryptTarget = entry },
-                Triple("Swap file names", selected.size == 2) { viewModel.swapSelectedNames(selected) },
-                Triple("Export file list (.txt)", true) { viewModel.exportCurrentList(asCsv = false) },
-                Triple("Export file list (.csv)", true) { viewModel.exportCurrentList(asCsv = true) },
-                Triple("Hash & Compare (Diff)", !entry.isDirectory) {
-                    viewModel.resolveEntryToLocalFile(entry) { file -> onSendToDiff(file) }
+            options = buildList {
+                if (ApkInstallerEngine.isInstallableFile(entry.name)) {
+                    add(Triple("Install APK / Split Bundle", true) { viewModel.installPackageEntry(entry) })
                 }
-            ),
+                if (entry.accessMode == StorageAccessMode.ROOT) {
+                    add(Triple("Ubah Izin (chmod)", true) { chmodTarget = entry })
+                }
+                add(Triple("Split file", !entry.isDirectory && entry.accessMode == StorageAccessMode.STANDARD) { splitTarget = entry })
+                add(Triple("Merge files (${selected.size})", selected.size >= 2 && entry.accessMode == StorageAccessMode.STANDARD) { mergeList = selected })
+                add(Triple("Encrypt file (AES-256)", !entry.isDirectory && entry.accessMode == StorageAccessMode.STANDARD) { encryptTarget = entry })
+                add(Triple("Decrypt file (.kfenc)", !entry.isDirectory && entry.accessMode == StorageAccessMode.STANDARD) { decryptTarget = entry })
+                add(Triple("Swap file names", selected.size == 2 && entry.accessMode == StorageAccessMode.STANDARD) { viewModel.swapSelectedNames(selected) })
+                add(Triple("Export file list (.txt)", true) { viewModel.exportCurrentList(asCsv = false) })
+                add(Triple("Export file list (.csv)", true) { viewModel.exportCurrentList(asCsv = true) })
+                add(Triple("Hash & Compare (Diff)", !entry.isDirectory) {
+                    viewModel.resolveEntryToLocalFile(entry) { file -> onSendToDiff(file) }
+                })
+            },
             onDismiss = { toolsEntry = null }
+        )
+    }
+
+    chmodTarget?.let { target ->
+        SimpleInputDialog(
+            title = "Ubah Izin (chmod)",
+            label = "Mode oktal (contoh: 644 atau 755)",
+            initialValue = if (target.isDirectory) "755" else "644",
+            confirmLabel = "Terapkan",
+            onDismiss = { chmodTarget = null },
+            onConfirm = { mode ->
+                chmodTarget = null
+                viewModel.chmodEntry(target, mode)
+            }
         )
     }
 

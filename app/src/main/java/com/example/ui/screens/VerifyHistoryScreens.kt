@@ -277,7 +277,7 @@ fun HistoryScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Outlined.Info, null, tint = cs.primary)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("KeyForge Studio • Auto-Version Build", style = MaterialTheme.typography.titleSmall)
+                        Text("AE Manager • Auto-Version Build", style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = "v${BuildConfig.VERSION_NAME} (versionCode: ${BuildConfig.VERSION_CODE})",
                             fontFamily = JetBrainsMonoFontFamily,
@@ -285,7 +285,7 @@ fun HistoryScreen(
                             color = cs.primary
                         )
                         Text(
-                            text = "Dikelola otomatis via version.properties — bertambah pada setiap assemble/bundle build.",
+                            text = "Dikelola via version.properties & otomatis naik di tiap rilis GitHub Actions.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )

@@ -40,7 +40,7 @@ data class SplitMergeResult(
 
 /**
  * Inspects `.apks`, `.xapk`, `.apkm`, or `.zip` split APK bundles and merges selected splits
- * into a single unsigned APK ready for signing inside KeyForge Studio.
+ * into a single unsigned APK ready for signing inside AE Manager.
  */
 object SplitApkEngine {
 

@@ -348,7 +348,7 @@ fun KeystoreScreen(
                     onClick = {
                         viewModel.prepareEncryptedBackup(pass) {
                             showBackupExportDialog = false
-                            createBackupLauncher.launch("keyforge_backup.kfbak")
+                            createBackupLauncher.launch("ae_manager_backup.kfbak")
                         }
                     }
                 ) { Text("Enkripsi & Simpan") }
@@ -411,7 +411,7 @@ private fun CreateKeystoreDialog(
     var confirmPass by remember { mutableStateOf("") }
     var commonName by remember { mutableStateOf("Developer Studio") }
     var orgUnit by remember { mutableStateOf("Mobile") }
-    var org by remember { mutableStateOf("KeyForge") }
+    var org by remember { mutableStateOf("AE Manager") }
     var country by remember { mutableStateOf("ID") }
 
     val (strengthScore, strengthLabel) = remember(storePass) {

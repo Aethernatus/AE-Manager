@@ -275,7 +275,7 @@ class EditorViewModel(
         }
     }
 
-    fun openNewCodeScratchpad(fileName: String = "script.py", template: String = "def main():\n    print(\"KeyForge Studio\")\n") {
+    fun openNewCodeScratchpad(fileName: String = "script.py", template: String = "def main():\n    print(\"AE Manager\")\n") {
         val lang = CodeTextEngine.detectLanguage(fileName, template)
         _uiState.update {
             it.copy(

@@ -198,7 +198,7 @@ object ApkSigningEngine {
                 .setV2SigningEnabled(options.enableV2)
                 .setV3SigningEnabled(options.enableV3)
                 .setV4SigningEnabled(options.enableV4)
-                .setCreatedBy("KeyForge Studio")
+                .setCreatedBy("AE Manager")
 
             if (effectiveV4File != null) {
                 builder.setV4SignatureOutputFile(effectiveV4File)

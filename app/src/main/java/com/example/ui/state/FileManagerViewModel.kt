@@ -8,6 +8,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.editor.DexPropertyInfo
 import com.example.core.editor.DexSmaliEngine
+import com.example.core.installer.ApkInstallerEngine
+import com.example.core.installer.InstallStartResult
+import com.example.core.privileged.RootShellEngine
+import com.example.core.privileged.ShizukuManager
+import com.example.core.privileged.ShizukuStatus
+import com.example.core.privileged.StorageAccessMode
+import com.example.core.privileged.StoragePermissionHelper
 import com.example.core.tools.DiskSummary
 import com.example.core.tools.FileHashResult
 import com.example.core.tools.FileManagerEngine
@@ -25,6 +32,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 enum class PaneSide { LEFT, RIGHT }
 
@@ -32,6 +40,7 @@ sealed class PaneLocation {
     data class LocalDir(val path: String) : PaneLocation()
     data class ArchiveDir(val archivePath: String, val innerPath: String = "") : PaneLocation()
     data class SafDir(val treeUriString: String, val documentId: String?, val displayLabel: String) : PaneLocation()
+    data class PrivilegedDir(val path: String, val mode: StorageAccessMode) : PaneLocation()
 
     fun displayPath(): String = when (this) {
         is LocalDir -> path
@@ -40,6 +49,7 @@ sealed class PaneLocation {
             if (innerPath.isEmpty()) "$base/" else "$base/${innerPath.trimEnd('/')}/"
         }
         is SafDir -> displayLabel
+        is PrivilegedDir -> "[${mode.label.uppercase(Locale.ROOT)}] $path"
     }
 
     fun shortTitle(): String {
@@ -68,6 +78,7 @@ data class FilePaneState(
             is PaneLocation.LocalDir -> File(location.path).parentFile != null
             is PaneLocation.ArchiveDir -> true
             is PaneLocation.SafDir -> location.documentId != null
+            is PaneLocation.PrivilegedDir -> StoragePermissionHelper.getParentPath(location.path) != null
         }
 }
 
@@ -88,7 +99,13 @@ data class FileManagerUiState(
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val propertiesInfo: FilePropertiesInfo? = null,
-    val dexPropertyInfo: Pair<String, DexPropertyInfo>? = null
+    val dexPropertyInfo: Pair<String, DexPropertyInfo>? = null,
+    val hasAllFilesAccess: Boolean = false,
+    val canInstallPackages: Boolean = false,
+    val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_RUNNING,
+    val rootAvailable: Boolean? = null,
+    val restrictedHintPath: String? = null,
+    val pendingPermissionIntent: Intent? = null
 ) {
     val activePane: FilePaneState get() = if (activeSide == PaneSide.LEFT) left else right
     val oppositePane: FilePaneState get() = if (activeSide == PaneSide.LEFT) right else left
@@ -107,23 +124,201 @@ class FileManagerViewModel(
             left = FilePaneState(location = PaneLocation.LocalDir(workspaceRoot.absolutePath)),
             right = FilePaneState(location = PaneLocation.LocalDir(defaultRightDir.absolutePath)),
             dualPaneEnabledOnPhone = repository.quickSignPrefs.loadDualPaneEnabled(true),
-            bookmarks = buildDefaultBookmarks() + repository.quickSignPrefs.loadBookmarks()
+            bookmarks = buildDefaultBookmarks() + repository.quickSignPrefs.loadBookmarks(),
+            hasAllFilesAccess = StoragePermissionHelper.hasAllFilesAccess(appContext),
+            canInstallPackages = ApkInstallerEngine.canRequestPackageInstalls(appContext)
         )
     )
     val uiState: StateFlow<FileManagerUiState> = _uiState.asStateFlow()
 
     init {
+        ShizukuManager.init(appContext)
+        viewModelScope.launch {
+            ShizukuManager.status.collect { st ->
+                val prev = _uiState.value.shizukuStatus
+                _uiState.update { it.copy(shizukuStatus = st) }
+                if (st == ShizukuStatus.READY && prev != ShizukuStatus.READY) {
+                    if (_uiState.value.left.location.let { it is PaneLocation.PrivilegedDir && it.mode == StorageAccessMode.SHIZUKU }) {
+                        refreshPane(PaneSide.LEFT)
+                    }
+                    if (_uiState.value.right.location.let { it is PaneLocation.PrivilegedDir && it.mode == StorageAccessMode.SHIZUKU }) {
+                        refreshPane(PaneSide.RIGHT)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            ApkInstallerEngine.events.collect { event ->
+                _uiState.update {
+                    if (event.success) it.copy(statusMessage = event.message)
+                    else it.copy(errorMessage = event.message)
+                }
+            }
+        }
+        refreshPermissions()
         refreshPane(PaneSide.LEFT)
         refreshPane(PaneSide.RIGHT)
     }
 
-    private fun buildDefaultBookmarks(): List<Pair<String, String>> = listOf(
-        "Workspace" to workspaceRoot.absolutePath,
-        "Projects" to File(workspaceRoot, "Projects").absolutePath,
-        "Extracted" to defaultRightDir.absolutePath,
-        "Signed" to File(workspaceRoot, "Signed").absolutePath,
-        "Splits" to File(workspaceRoot, "Splits").absolutePath
-    )
+    private fun buildDefaultBookmarks(): List<Pair<String, String>> {
+        val extRoot = StoragePermissionHelper.getExternalStorageRootPath()
+        return listOf(
+            "Internal Storage" to extRoot,
+            "Download" to "$extRoot/Download",
+            "Android/data" to "$extRoot/Android/data",
+            "Android/obb" to "$extRoot/Android/obb",
+            "Workspace" to workspaceRoot.absolutePath,
+            "Extracted" to defaultRightDir.absolutePath,
+            "Signed" to File(workspaceRoot, "Signed").absolutePath,
+            "Splits" to File(workspaceRoot, "Splits").absolutePath
+        )
+    }
+
+    fun consumePendingPermissionIntent() {
+        _uiState.update { it.copy(pendingPermissionIntent = null) }
+    }
+
+    fun dismissRestrictedHint() {
+        _uiState.update { it.copy(restrictedHintPath = null) }
+    }
+
+    fun refreshPermissions() {
+        val shizuku = ShizukuManager.refreshStatus()
+        _uiState.update {
+            it.copy(
+                hasAllFilesAccess = StoragePermissionHelper.hasAllFilesAccess(appContext),
+                canInstallPackages = ApkInstallerEngine.canRequestPackageInstalls(appContext),
+                shizukuStatus = shizuku
+            )
+        }
+    }
+
+    fun requestShizukuAccess() {
+        val res = ShizukuManager.requestPermissionOrConnect()
+        _uiState.update {
+            when (res) {
+                is FileOpResult.Success -> it.copy(statusMessage = res.message, shizukuStatus = ShizukuManager.status.value)
+                is FileOpResult.Error -> it.copy(errorMessage = res.message, shizukuStatus = ShizukuManager.status.value)
+            }
+        }
+    }
+
+    fun checkRootAccess(onGranted: (() -> Unit)? = null) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Memeriksa akses Root (su)…") }
+            val res = withContext(Dispatchers.IO) { RootShellEngine.checkRootAccess() }
+            _uiState.update {
+                when (res) {
+                    is FileOpResult.Success -> it.copy(isBusy = false, rootAvailable = true, statusMessage = res.message)
+                    is FileOpResult.Error -> it.copy(isBusy = false, rootAvailable = false, errorMessage = res.message)
+                }
+            }
+            if (res is FileOpResult.Success) onGranted?.invoke()
+        }
+    }
+
+    fun openSmartPath(side: PaneSide, path: String) {
+        val norm = path.replace('\\', '/')
+        if (StoragePermissionHelper.isSystemRootPath(norm)) {
+            openWithAccessMode(path, StorageAccessMode.ROOT, side)
+            return
+        }
+        val canDirectRead = File(norm).let { it.exists() && it.canRead() && !StoragePermissionHelper.isRestrictedAndroidDataPath(norm) }
+        if (StoragePermissionHelper.isRestrictedAndroidDataPath(norm)) {
+            when {
+                _uiState.value.shizukuStatus == ShizukuStatus.READY -> {
+                    openWithAccessMode(norm, StorageAccessMode.SHIZUKU, side)
+                    return
+                }
+                _uiState.value.rootAvailable == true -> {
+                    openWithAccessMode(norm, StorageAccessMode.ROOT, side)
+                    return
+                }
+                else -> {
+                    _uiState.update { it.copy(restrictedHintPath = norm) }
+                    navigateTo(side, PaneLocation.LocalDir(norm))
+                    return
+                }
+            }
+        }
+        if (!canDirectRead && !StoragePermissionHelper.hasAllFilesAccess(appContext)) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Aktifkan 'Akses Semua File' untuk membuka penyimpanan perangkat."
+                )
+            }
+        }
+        navigateTo(side, PaneLocation.LocalDir(norm))
+    }
+
+    fun openWithAccessMode(path: String, mode: StorageAccessMode, side: PaneSide = _uiState.value.activeSide) {
+        when (mode) {
+            StorageAccessMode.STANDARD -> {
+                _uiState.update { it.copy(restrictedHintPath = null) }
+                navigateTo(side, PaneLocation.LocalDir(path))
+            }
+            StorageAccessMode.SHIZUKU -> {
+                val status = ShizukuManager.refreshStatus()
+                if (status != ShizukuStatus.READY) {
+                    val res = ShizukuManager.requestPermissionOrConnect()
+                    if (res is FileOpResult.Error) {
+                        _uiState.update { it.copy(errorMessage = res.message, shizukuStatus = ShizukuManager.status.value) }
+                        return
+                    }
+                    _uiState.update { it.copy(statusMessage = "Menghubungkan ke Shizuku…", restrictedHintPath = null) }
+                } else {
+                    _uiState.update { it.copy(restrictedHintPath = null) }
+                }
+                navigateTo(side, PaneLocation.PrivilegedDir(path, StorageAccessMode.SHIZUKU))
+            }
+            StorageAccessMode.ROOT -> {
+                if (_uiState.value.rootAvailable == true) {
+                    _uiState.update { it.copy(restrictedHintPath = null) }
+                    navigateTo(side, PaneLocation.PrivilegedDir(path, StorageAccessMode.ROOT))
+                } else {
+                    checkRootAccess {
+                        _uiState.update { it.copy(restrictedHintPath = null) }
+                        navigateTo(side, PaneLocation.PrivilegedDir(path, StorageAccessMode.ROOT))
+                    }
+                }
+            }
+        }
+    }
+
+    fun installPackageEntry(entry: ManagedFileEntry) {
+        resolveEntryToLocalFile(entry) { localFile ->
+            viewModelScope.launch {
+                _uiState.update { it.copy(isBusy = true, busyMessage = "Menyiapkan installer ${entry.name}…") }
+                val res = withContext(Dispatchers.IO) {
+                    ApkInstallerEngine.installPackageFile(appContext, localFile)
+                }
+                _uiState.update { state ->
+                    when (res) {
+                        is InstallStartResult.Started -> state.copy(
+                            isBusy = false,
+                            statusMessage = "Membuka dialog install (${res.partCount} paket): ${res.label}"
+                        )
+                        is InstallStartResult.PermissionNeeded -> state.copy(
+                            isBusy = false,
+                            pendingPermissionIntent = res.settingsIntent,
+                            statusMessage = "Aktifkan izin 'Install aplikasi tidak dikenal' terlebih dahulu."
+                        )
+                        is InstallStartResult.Error -> state.copy(
+                            isBusy = false,
+                            errorMessage = res.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun chmodEntry(entry: ManagedFileEntry, octalMode: String) = runLocalOp("Mengubah izin (chmod)…") {
+        if (entry.accessMode != StorageAccessMode.ROOT) {
+            return@runLocalOp FileOpResult.Error("chmod hanya tersedia di mode Root.")
+        }
+        RootShellEngine.chmod(entry.absolutePath, octalMode)
+    }
 
     fun clearFeedback() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
@@ -289,6 +484,10 @@ class FileManagerViewModel(
                 if (loc.documentId == null) return
                 navigateTo(side, PaneLocation.SafDir(loc.treeUriString, null, loc.displayLabel))
             }
+            is PaneLocation.PrivilegedDir -> {
+                val parent = StoragePermissionHelper.getParentPath(loc.path) ?: return
+                navigateTo(side, PaneLocation.PrivilegedDir(parent, loc.mode))
+            }
         }
     }
 
@@ -331,14 +530,44 @@ class FileManagerViewModel(
                             )
                             list to FileManagerEngine.getDiskSummary(workspaceRoot)
                         }
+                        is PaneLocation.PrivilegedDir -> {
+                            val rawRes = when (loc.mode) {
+                                StorageAccessMode.SHIZUKU -> ShizukuManager.listDirectory(loc.path)
+                                StorageAccessMode.ROOT -> RootShellEngine.listDirectory(loc.path)
+                                StorageAccessMode.STANDARD -> FileOpResult.Success(
+                                    FileManagerEngine.listLocalDirectory(File(loc.path), pane.sortMode, pane.sortAscending, pane.searchQuery),
+                                    ""
+                                )
+                            }
+                            when (rawRes) {
+                                is FileOpResult.Success -> {
+                                    val filter = pane.searchQuery.trim().lowercase(Locale.ROOT)
+                                    val filtered = if (filter.isEmpty()) rawRes.value else rawRes.value.filter {
+                                        it.name.lowercase(Locale.ROOT).contains(filter)
+                                    }
+                                    val sorted = FileManagerEngine.sortEntries(filtered, pane.sortMode, pane.sortAscending)
+                                    sorted to FileManagerEngine.getDiskSummary(workspaceRoot)
+                                }
+                                is FileOpResult.Error -> throw IllegalStateException(rawRes.message)
+                            }
+                        }
                     }
                 }
             }
             loaded.onSuccess { (list, disk) ->
                 val folders = list.count { it.isDirectory }
                 val files = list.count { !it.isDirectory }
+                val loc = pane.location
+                val restricted = loc is PaneLocation.LocalDir &&
+                    StoragePermissionHelper.isRestrictedAndroidDataPath(loc.path) &&
+                    list.isEmpty()
                 updatePane(side) {
                     it.copy(entries = list, folderCount = folders, fileCount = files, diskSummary = disk)
+                }
+                if (restricted && side == _uiState.value.activeSide) {
+                    _uiState.update { it.copy(restrictedHintPath = loc.path) }
+                } else if (loc is PaneLocation.PrivilegedDir && side == _uiState.value.activeSide) {
+                    _uiState.update { it.copy(restrictedHintPath = null) }
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(errorMessage = "Gagal memuat: ${err.message}") }
@@ -357,17 +586,20 @@ class FileManagerViewModel(
                     navigateTo(side, PaneLocation.SafDir(loc.treeUriString, entry.absolutePath, entry.name))
                 }
             }
-            entry.isDirectory -> {
-                navigateTo(side, PaneLocation.LocalDir(entry.absolutePath))
+            entry.accessMode != StorageAccessMode.STANDARD && entry.isDirectory -> {
+                navigateTo(side, PaneLocation.PrivilegedDir(entry.absolutePath, entry.accessMode))
             }
-            FileManagerEngine.isArchiveFile(entry.name) && !entry.isInsideArchive && entry.safDocumentUri == null -> {
+            entry.isDirectory -> {
+                openSmartPath(side, entry.absolutePath)
+            }
+            FileManagerEngine.isArchiveFile(entry.name) && !entry.isInsideArchive && entry.safDocumentUri == null && entry.accessMode == StorageAccessMode.STANDARD -> {
                 navigateTo(side, PaneLocation.ArchiveDir(entry.absolutePath, ""))
             }
         }
     }
 
     fun resolveEntryToLocalFile(entry: ManagedFileEntry, onReady: (File) -> Unit) {
-        if (!entry.isInsideArchive && entry.safDocumentUri == null) {
+        if (!entry.isInsideArchive && entry.safDocumentUri == null && entry.accessMode == StorageAccessMode.STANDARD) {
             onReady(File(entry.absolutePath))
             return
         }
@@ -382,6 +614,20 @@ class FileManagerViewModel(
                         }
                         entry.safDocumentUri != null -> {
                             FileManagerEngine.copySafEntryToLocal(appContext, Uri.parse(entry.safDocumentUri), entry.name, tempDir)
+                        }
+                        entry.accessMode == StorageAccessMode.SHIZUKU -> {
+                            val staged = File(tempDir, FileManagerEngine.sanitizeName(entry.name))
+                            when (val r = ShizukuManager.stageToCache(entry.absolutePath, staged)) {
+                                is FileOpResult.Success -> r.value
+                                is FileOpResult.Error -> throw IllegalStateException(r.message)
+                            }
+                        }
+                        entry.accessMode == StorageAccessMode.ROOT -> {
+                            val staged = File(tempDir, FileManagerEngine.sanitizeName(entry.name))
+                            when (val r = RootShellEngine.stageToCache(entry.absolutePath, staged)) {
+                                is FileOpResult.Success -> r.value
+                                is FileOpResult.Error -> throw IllegalStateException(r.message)
+                            }
                         }
                         else -> File(entry.absolutePath)
                     }
@@ -415,62 +661,150 @@ class FileManagerViewModel(
     }
 
     fun createFolder(name: String) = runLocalOp("Membuat folder…") {
-        val dir = currentLocalDir(_uiState.value.activePane)
-            ?: return@runLocalOp FileOpResult.Error("Buka folder lokal terlebih dahulu.")
-        FileManagerEngine.createFolder(dir, name)
+        when (val loc = _uiState.value.activePane.location) {
+            is PaneLocation.PrivilegedDir -> {
+                val target = "${loc.path.trimEnd('/')}/${FileManagerEngine.sanitizeName(name)}"
+                if (loc.mode == StorageAccessMode.ROOT) RootShellEngine.mkdir(target)
+                else if (loc.mode == StorageAccessMode.SHIZUKU) ShizukuManager.mkdir(target)
+                else FileManagerEngine.createFolder(File(loc.path), name)
+            }
+            else -> {
+                val dir = currentLocalDir(_uiState.value.activePane)
+                    ?: return@runLocalOp FileOpResult.Error("Buka folder lokal terlebih dahulu.")
+                FileManagerEngine.createFolder(dir, name)
+            }
+        }
     }
 
     fun createFile(name: String) = runLocalOp("Membuat file…") {
-        val dir = currentLocalDir(_uiState.value.activePane)
-            ?: return@runLocalOp FileOpResult.Error("Buka folder lokal terlebih dahulu.")
-        FileManagerEngine.createEmptyFile(dir, name)
+        when (val loc = _uiState.value.activePane.location) {
+            is PaneLocation.PrivilegedDir -> {
+                val target = "${loc.path.trimEnd('/')}/${FileManagerEngine.sanitizeName(name)}"
+                if (loc.mode == StorageAccessMode.ROOT) RootShellEngine.createFile(target)
+                else if (loc.mode == StorageAccessMode.SHIZUKU) ShizukuManager.createFile(target)
+                else FileManagerEngine.createEmptyFile(File(loc.path), name)
+            }
+            else -> {
+                val dir = currentLocalDir(_uiState.value.activePane)
+                    ?: return@runLocalOp FileOpResult.Error("Buka folder lokal terlebih dahulu.")
+                FileManagerEngine.createEmptyFile(dir, name)
+            }
+        }
     }
 
     fun renameEntry(entry: ManagedFileEntry, newName: String) = runLocalOp("Mengganti nama…") {
-        if (entry.isInsideArchive || entry.safDocumentUri != null) {
-            return@runLocalOp FileOpResult.Error("Ganti nama langsung hanya tersedia untuk folder lokal.")
+        when {
+            entry.isInsideArchive || entry.safDocumentUri != null -> {
+                FileOpResult.Error("Ganti nama langsung hanya tersedia untuk folder lokal/Shizuku/Root.")
+            }
+            entry.accessMode == StorageAccessMode.ROOT -> RootShellEngine.rename(entry.absolutePath, newName)
+            entry.accessMode == StorageAccessMode.SHIZUKU -> ShizukuManager.rename(entry.absolutePath, newName)
+            else -> FileManagerEngine.renameFile(File(entry.absolutePath), newName)
         }
-        FileManagerEngine.renameFile(File(entry.absolutePath), newName)
     }
 
     fun deleteEntries(entries: List<ManagedFileEntry>) = runLocalOp("Menghapus…") {
         var deleted = 0
         for (e in entries) {
             if (e.isInsideArchive || e.safDocumentUri != null) continue
-            val r = FileManagerEngine.deleteFileRecursive(File(e.absolutePath))
+            val r: FileOpResult<*> = when (e.accessMode) {
+                StorageAccessMode.ROOT -> RootShellEngine.delete(e.absolutePath)
+                StorageAccessMode.SHIZUKU -> ShizukuManager.delete(e.absolutePath)
+                StorageAccessMode.STANDARD -> FileManagerEngine.deleteFileRecursive(File(e.absolutePath))
+            }
             if (r is FileOpResult.Success) deleted++
         }
         clearSelection(_uiState.value.activeSide)
         if (deleted > 0) FileOpResult.Success(deleted, "$deleted item dihapus.")
-        else FileOpResult.Error("Tidak ada file lokal yang bisa dihapus.")
+        else FileOpResult.Error("Tidak ada item yang bisa dihapus.")
     }
 
     fun copyOrMoveToOpposite(entries: List<ManagedFileEntry>, move: Boolean) =
         runLocalOp(if (move) "Memindahkan ke panel seberang…" else "Menyalin ke panel seberang…") {
-            val destDir = currentLocalDir(_uiState.value.oppositePane)
-                ?: return@runLocalOp FileOpResult.Error("Panel tujuan harus berupa folder lokal.")
+            val destLoc = _uiState.value.oppositePane.location
+            val tempDir = File(repository.workspaceCacheDir, "fm_xfer").apply { mkdirs() }
             var count = 0
-            for (e in entries) {
-                if (e.isInsideArchive && e.archiveFilePath != null) {
-                    FileManagerEngine.extractArchiveEntryToFile(File(e.archiveFilePath), e.absolutePath, destDir)
-                    count++
-                } else if (e.safDocumentUri != null) {
-                    FileManagerEngine.copySafEntryToLocal(appContext, Uri.parse(e.safDocumentUri), e.name, destDir)
-                    count++
-                } else {
-                    val res = if (move) {
-                        FileManagerEngine.moveFileOrDir(File(e.absolutePath), destDir)
-                    } else {
-                        FileManagerEngine.copyFileOrDir(File(e.absolutePath), destDir)
+            when (destLoc) {
+                is PaneLocation.PrivilegedDir -> {
+                    val destDirPath = destLoc.path.trimEnd('/')
+                    for (e in entries) {
+                        val res: FileOpResult<*> = when {
+                            e.accessMode == destLoc.mode -> {
+                                if (destLoc.mode == StorageAccessMode.ROOT) {
+                                    if (move) RootShellEngine.move(e.absolutePath, destDirPath)
+                                    else RootShellEngine.copy(e.absolutePath, destDirPath)
+                                } else {
+                                    if (move) ShizukuManager.move(e.absolutePath, destDirPath)
+                                    else ShizukuManager.copy(e.absolutePath, destDirPath)
+                                }
+                            }
+                            e.accessMode == StorageAccessMode.STANDARD && !e.isInsideArchive && e.safDocumentUri == null -> {
+                                val targetPath = "$destDirPath/${e.name}"
+                                val writeRes = if (destLoc.mode == StorageAccessMode.ROOT) {
+                                    RootShellEngine.copy(e.absolutePath, destDirPath)
+                                } else {
+                                    ShizukuManager.writeBackFromCache(File(e.absolutePath), targetPath)
+                                }
+                                if (move && writeRes is FileOpResult.Success) {
+                                    FileManagerEngine.deleteFileRecursive(File(e.absolutePath))
+                                }
+                                writeRes
+                            }
+                            else -> FileOpResult.Error("Salin lintas-mode belum didukung untuk entri ini.")
+                        }
+                        if (res is FileOpResult.Success) count++
                     }
-                    if (res is FileOpResult.Success) count++
+                    clearSelection(_uiState.value.activeSide)
+                    if (count > 0) FileOpResult.Success(count, "$count item ${if (move) "dipindahkan" else "disalin"} ke ${File(destDirPath).name} (${destLoc.mode.label}).")
+                    else FileOpResult.Error("Gagal memproses item ke mode ${destLoc.mode.label}.")
                 }
-            }
-            clearSelection(_uiState.value.activeSide)
-            if (count > 0) {
-                FileOpResult.Success(count, "$count item ${if (move) "dipindahkan" else "disalin"} ke ${destDir.name}.")
-            } else {
-                FileOpResult.Error("Tidak ada item yang diproses.")
+                else -> {
+                    val destDir = currentLocalDir(_uiState.value.oppositePane)
+                        ?: return@runLocalOp FileOpResult.Error("Panel tujuan harus berupa folder lokal/Shizuku/Root.")
+                    for (e in entries) {
+                        when {
+                            e.isInsideArchive && e.archiveFilePath != null -> {
+                                FileManagerEngine.extractArchiveEntryToFile(File(e.archiveFilePath), e.absolutePath, destDir)
+                                count++
+                            }
+                            e.safDocumentUri != null -> {
+                                FileManagerEngine.copySafEntryToLocal(appContext, Uri.parse(e.safDocumentUri), e.name, destDir)
+                                count++
+                            }
+                            e.accessMode == StorageAccessMode.ROOT -> {
+                                val target = File(destDir, e.name)
+                                val r = RootShellEngine.stageToCache(e.absolutePath, target)
+                                if (r is FileOpResult.Success) {
+                                    if (move) RootShellEngine.delete(e.absolutePath)
+                                    count++
+                                }
+                            }
+                            e.accessMode == StorageAccessMode.SHIZUKU -> {
+                                val target = File(destDir, e.name)
+                                val r = ShizukuManager.stageToCache(e.absolutePath, target)
+                                if (r is FileOpResult.Success) {
+                                    if (move) ShizukuManager.delete(e.absolutePath)
+                                    count++
+                                }
+                            }
+                            else -> {
+                                val res = if (move) {
+                                    FileManagerEngine.moveFileOrDir(File(e.absolutePath), destDir)
+                                } else {
+                                    FileManagerEngine.copyFileOrDir(File(e.absolutePath), destDir)
+                                }
+                                if (res is FileOpResult.Success) count++
+                            }
+                        }
+                    }
+                    tempDir.deleteRecursively()
+                    clearSelection(_uiState.value.activeSide)
+                    if (count > 0) {
+                        FileOpResult.Success(count, "$count item ${if (move) "dipindahkan" else "disalin"} ke ${destDir.name}.")
+                    } else {
+                        FileOpResult.Error("Tidak ada item yang diproses.")
+                    }
+                }
             }
         }
 
@@ -630,6 +964,7 @@ class FileManagerViewModel(
         is PaneLocation.LocalDir -> File(loc.path).takeIf { it.isDirectory }
         is PaneLocation.ArchiveDir -> File(loc.archivePath).parentFile
         is PaneLocation.SafDir -> null
+        is PaneLocation.PrivilegedDir -> null
     }
 
     private fun updatePane(side: PaneSide, transform: (FilePaneState) -> FilePaneState) {

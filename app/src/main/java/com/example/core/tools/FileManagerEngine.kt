@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.StatFs
 import android.provider.DocumentsContract
+import com.example.core.privileged.StorageAccessMode
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -53,7 +54,8 @@ data class ManagedFileEntry(
     val kind: ManagedFileKind,
     val isInsideArchive: Boolean = false,
     val archiveFilePath: String? = null,
-    val safDocumentUri: String? = null
+    val safDocumentUri: String? = null,
+    val accessMode: StorageAccessMode = StorageAccessMode.STANDARD
 )
 
 data class DiskSummary(
@@ -606,7 +608,7 @@ object FileManagerEngine {
             BufferedInputStream(FileInputStream(source)).use { input ->
                 val magic = ByteArray(ENC_MAGIC.size)
                 if (input.read(magic) != ENC_MAGIC.size || !magic.contentEquals(ENC_MAGIC)) {
-                    return FileOpResult.Error("Format file bukan enkripsi KeyForge (.kfenc).")
+                    return FileOpResult.Error("Format file bukan enkripsi AE Manager (.kfenc).")
                 }
                 val salt = ByteArray(SALT_LEN)
                 val iv = ByteArray(IV_LEN)
@@ -726,7 +728,7 @@ object FileManagerEngine {
         return SecretKeySpec(keyBytes, "AES")
     }
 
-    private fun sortEntries(
+    fun sortEntries(
         items: List<ManagedFileEntry>,
         sortMode: FileSortMode,
         ascending: Boolean

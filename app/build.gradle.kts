@@ -37,7 +37,7 @@ val effectiveVersionName = "$versionMajor.$versionMinor.$effectiveVersionPatch"
 if (shouldBumpFile && versionPropsFile.parentFile?.exists() == true) {
   versionPropsFile.writeText(
     """
-    #Base build versioning for KeyForge Studio
+    #Base build versioning for AE Manager
     versionCode=$effectiveVersionCode
     versionMajor=$versionMajor
     versionMinor=$versionMinor
@@ -109,6 +109,7 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+    aidl = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   packaging {
@@ -191,7 +192,7 @@ dependencies {
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
 
-  // KeyForge Studio signing, keystore, resource & bytecode engines
+  // AE Manager signing, keystore, resource & bytecode engines
   implementation(libs.android.apksig)
   implementation(libs.bouncycastle.bcprov)
   implementation(libs.bouncycastle.bcpkix)
@@ -199,6 +200,8 @@ dependencies {
   implementation(libs.smali.dexlib2)
   implementation(libs.smali.baksmali)
   implementation(libs.smali.assembler)
+  implementation(libs.shizuku.api)
+  implementation(libs.shizuku.provider)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

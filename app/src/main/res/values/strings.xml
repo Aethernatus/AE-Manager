@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">KeyForge Studio</string>
+    <string name="app_name">AE Manager</string>
     <string name="nav_files">File</string>
     <string name="nav_editor">Editor</string>
     <string name="nav_sign">Sign</string>
@@ -7,8 +7,8 @@
     <string name="nav_more">Lainnya</string>
     <string name="nav_verify">Verify</string>
     <string name="nav_history">History</string>
-    <string name="studio_tagline">APK &amp; File Utility</string>
-    <string name="content_desc_hero_banner">Header KeyForge Studio</string>
+    <string name="studio_tagline">File Manager &amp; Toolkit</string>
+    <string name="content_desc_hero_banner">Header AE Manager</string>
     <string name="content_desc_copy">Salin ke papan klip</string>
     <string name="content_desc_delete">Hapus</string>
     <string name="content_desc_share">Bagikan</string>

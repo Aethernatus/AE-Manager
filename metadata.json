@@ -1,6 +1,6 @@
 {
-  "name": "KeyForge Studio",
-  "description": "Studio penandatangan APK (V1–V4, JKS/PKCS12), pembuat keystore, verifikasi signature, dan editor APK/file mandiri lengkap (AXML, ARSC, Smart Bin/Hex/ELF, Code & DEX/Smali).",
+  "name": "AE Manager",
+  "description": "Dual-pane file manager ala MT Manager & ZArchiver dengan arsip ZIP, Split APK merger, Diff/Hash/Formatter, editor APK & file mandiri (AXML, ARSC, Smart Bin/Hex/ELF, Code & DEX/Smali), keystore, dan penandatangan V1–V4.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

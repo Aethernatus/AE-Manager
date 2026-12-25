@@ -462,7 +462,7 @@ fun EditorScreen(
         ) {
             item {
                 StudioHeroBanner(
-                    title = "KeyForge Studio",
+                    title = "AE Manager",
                     subtitle = "Edit APK, file biner, AXML, ARSC, Smali & tanda tangani V1–V4 di satu tempat.",
                     badge = "STANDALONE + APK MODE"
                 )

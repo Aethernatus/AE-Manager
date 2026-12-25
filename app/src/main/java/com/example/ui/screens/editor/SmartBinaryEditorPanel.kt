@@ -243,7 +243,7 @@ fun SmartBinaryEditorPanel(
                                     color = studio.warningOnContainer
                                 )
                                 Text(
-                                    text = "File .so adalah kode mesin C/C++ jadi (tidak dapat di-compile ulang dari sumber tanpa NDK/LLVM eksternal). Gunakan tab Strings/Hex untuk patch aman in-place, atau ganti dengan file .so hasil compile baru — KeyForge otomatis menjaga alignment 4KB/16KB saat rebuild APK.",
+                                    text = "File .so adalah kode mesin C/C++ jadi (tidak dapat di-compile ulang dari sumber tanpa NDK/LLVM eksternal). Gunakan tab Strings/Hex untuk patch aman in-place, atau ganti dengan file .so hasil compile baru — AE Manager otomatis menjaga alignment 4KB/16KB saat rebuild APK.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = studio.warningOnContainer
                                 )

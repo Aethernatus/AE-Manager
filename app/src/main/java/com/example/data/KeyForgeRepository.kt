@@ -76,8 +76,8 @@ class KeyForgeRepository(
                 keyPassword = randomPass.copyOf(),
                 algorithm = KeyAlgorithmOption.RSA_2048,
                 validityYears = 25,
-                commonName = "KeyForge Quick Debug",
-                organization = "KeyForge Studio",
+                commonName = "AE Manager Quick Debug",
+                organization = "AE Manager",
                 country = "ID"
             )
         )

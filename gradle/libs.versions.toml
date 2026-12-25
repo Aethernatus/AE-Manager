@@ -44,6 +44,7 @@ apksig = "8.11.1"
 bouncycastle = "1.80"
 arsclib = "1.4.0"
 smali = "3.0.10"
+shizuku = "13.1.5"
 
 
 [libraries]
@@ -105,6 +106,8 @@ reandroid-arsclib = { group = "io.github.reandroid", name = "ARSCLib", version.r
 smali-dexlib2 = { group = "com.android.tools.smali", name = "smali-dexlib2", version.ref = "smali" }
 smali-baksmali = { group = "com.android.tools.smali", name = "smali-baksmali", version.ref = "smali" }
 smali-assembler = { group = "com.android.tools.smali", name = "smali", version.ref = "smali" }
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 
 
 [plugins]

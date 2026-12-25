@@ -530,7 +530,7 @@ class KeystoreViewModel(private val repository: KeyForgeRepository) : ViewModel(
                 val bytes = repository.exportEncryptedBackup(passChars)
                 repository.logOperation(
                     type = "BACKUP_EXPORT",
-                    targetFileName = "keyforge_backup.kfbak",
+                    targetFileName = "ae_manager_backup.kfbak",
                     status = "SUCCESS",
                     message = "Cadangan terenkripsi AES-256-GCM dibuat (${bytes.size} byte)."
                 )

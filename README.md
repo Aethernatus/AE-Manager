@@ -1,6 +1,6 @@
-# KeyForge Studio
+# AE Manager
 
-**KeyForge Studio** adalah aplikasi Android (Kotlin + Jetpack Compose) bertema gelap ala studio developer untuk **menandatangani APK**, **memverifikasi signature**, **mengelola keystore**, serta **mengedit APK maupun file mandiri** langsung dari perangkat tanpa perlu PC.
+**AE Manager** adalah aplikasi Android (Kotlin + Jetpack Compose) bertema netral Terang/Gelap yang menggabungkan **dual-pane file manager** bergaya MT Manager dengan kemudahan sekali ketuk ala ZArchiver, **arsip ZIP & Split APK merger**, **Diff/Hash/Formatter**, **editor APK & file mandiri**, serta **penandatangan APK V1–V4** langsung dari perangkat tanpa perlu PC.
 
 ---
 
@@ -32,14 +32,16 @@ Semua editor dapat digunakan baik **di dalam workspace APK** maupun untuk membuk
 - **Bandingkan APK (Diff):** Bandingkan isi APK workspace dengan APK lain (ditambah, diubah, dihapus, dan selisih ukuran).
 - **Page Alignment Otomatis:** Menyelaraskan library native `.so` pada batas **4KB / 16KB** saat rebuild dan penandatanganan ulang.
 
-> **Catatan tentang file `.so` (C/C++/Rust):** Kompilasi ulang kode sumber C/C++/Rust menjadi `.so` tidak dilakukan langsung di perangkat Android karena keterbatasan toolchain NDK/LLVM dan aturan keamanan sistem. KeyForge Studio mendukung inspeksi metadata ELF `.so` (ABI, 32/64-bit, `DT_NEEDED`), patch string/hex aman *in-place*, penggantian file `.so` hasil compile eksternal (PC/Termux/CI), serta *page alignment* 4KB/16KB otomatis.
+> **Catatan tentang file `.so` (C/C++/Rust):** Kompilasi ulang kode sumber C/C++/Rust menjadi `.so` tidak dilakukan langsung di perangkat Android karena keterbatasan toolchain NDK/LLVM dan aturan keamanan sistem. AE Manager mendukung inspeksi metadata ELF `.so` (ABI, 32/64-bit, `DT_NEEDED`), patch string/hex aman *in-place*, penggantian file `.so` hasil compile eksternal (PC/Termux/CI), serta *page alignment* 4KB/16KB otomatis.
 
 ---
 
-## Keamanan & Privasi
-- **Tanpa izin penyimpanan luas:** Semua pemilihan dan penyimpanan file menggunakan Android Storage Access Framework (SAF).
-- **Penyimpanan lokal:** Keystore tetap tersimpan di penyimpanan internal aplikasi (`allowBackup="false"`).
-- **Tanpa rahasia tertanam:** Kata sandi *Quick Debug Key* dibuat acak dan diamankan oleh Android Keystore; cadangan `.kfbak` terenkripsi AES-256-GCM.
+## Izin, Installer & Mode Akses
+- **Akses Semua File:** Mendukung `MANAGE_EXTERNAL_STORAGE` (Android 11+) serta izin penyimpanan klasik (Android 7–10) untuk menjelajahi penyimpanan perangkat secara langsung, plus mode SAF opsional.
+- **Installer APK & Split Bundle:** Menginstal **`.apk`**, **`.apks`**, **`.xapk`**, **`.apkm`**, dan arsip split melalui `PackageInstaller.Session` (`REQUEST_INSTALL_PACKAGES`).
+- **Mode Shizuku (Non-Root):** Menggunakan **Shizuku API (`13.1.5`)** dan `UserService` AIDL untuk mengakses `/Android/data` & `/Android/obb` pada Android 11–16 tanpa root.
+- **Mode Root (`su`):** Shell root dengan escaping POSIX aman untuk menjelajahi `/`, `/data`, `/system`, operasi file, serta ubah izin (`chmod`).
+- **Penyimpanan lokal & enkripsi:** Keystore tetap tersimpan di penyimpanan internal aplikasi (`allowBackup="false"`); kata sandi *Quick Debug Key* dilindungi Android Keystore; cadangan `.kfbak` & file `.kfenc` terenkripsi AES-256-GCM.
 
 ---
 
@@ -47,11 +49,11 @@ Semua editor dapat digunakan baik **di dalam workspace APK** maupun untuk membuk
 
 Repositori ini sudah dilengkapi workflow otomatis di `.github/workflows/build-apk.yml` serta **penomoran versi otomatis** via `version.properties`:
 
-1. Setiap kali ada **`push`** ke branch `main`/`master` atau Anda menekan **Actions → Build & Release KeyForge Studio APK → Run workflow**:
+1. Setiap kali ada **`push`** ke branch `main`/`master` atau Anda menekan **Actions → Build & Release AE Manager APK → Run workflow**:
    - Menjalankan unit test & audit otomatis (dapat dimatikan melalui opsi input).
-   - Otomatis menaikkan `versionCode` dan `versionPatch` di `version.properties` serta meng-*commit* balik perubahan versi (dengan penanda `[skip ci]` agar tidak memicu loop).
+   - Otomatis menaikkan nomor `versionCode` dan `versionPatch` menggunakan nomor run CI (`github.run_number`) tanpa meng-*commit* balik `version.properties`, sehingga tidak menimbulkan konflik saat push.
    - Membuat **changelog otomatis** dari riwayat commit beserta nilai **SHA-256** APK.
-   - Membangun APK dan langsung menerbitkannya ke halaman **GitHub Releases** (sekaligus mengunggahnya sebagai **Artifact**).
+   - Membangun APK (`AE-Manager-v...apk`) dan langsung menerbitkannya sebagai **Latest Release** di halaman **GitHub Releases** (sekaligus mengunggahnya sebagai **Artifact**).
 2. **Mode Build:**
    - **`debug` (default):** Langsung berjalan tanpa perlu mengatur secret apa pun.
    - **`release` (opsional):** Tambahkan GitHub Secrets berikut di *Settings → Secrets and variables → Actions*:
@@ -59,7 +61,7 @@ Repositori ini sudah dilengkapi workflow otomatis di `.github/workflows/build-ap
      - `STORE_PASSWORD` — kata sandi keystore.
      - `KEY_PASSWORD` — kata sandi alias kunci.
 
-Pastikan izin workflow sudah aktif di *Settings → Actions → General → Workflow permissions → Read and write permissions* agar auto-commit `version.properties` dan penerbitan Release berjalan lancar.
+Pastikan izin workflow sudah aktif di *Settings → Actions → General → Workflow permissions → Read and write permissions* agar penerbitan GitHub Release berjalan lancar.
 
 ---
 

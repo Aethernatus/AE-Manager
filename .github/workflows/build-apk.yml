@@ -1,4 +1,4 @@
-name: Build & Release KeyForge Studio APK
+name: Build & Release AE Manager APK
 
 on:
   push:
@@ -157,7 +157,7 @@ jobs:
           VERSION_NAME="${VMAJ}.${VMIN}.${VPAT}"
 
           RAW_APK=$(ls app/build/outputs/apk/${BUILD_TYPE}/*.apk | head -n 1)
-          OUT_APK="app/build/outputs/apk/${BUILD_TYPE}/KeyForge-Studio-v${VERSION_NAME}-b${VC}-${BUILD_TYPE}.apk"
+          OUT_APK="app/build/outputs/apk/${BUILD_TYPE}/AE-Manager-v${VERSION_NAME}-b${VC}-${BUILD_TYPE}.apk"
           cp "$RAW_APK" "$OUT_APK"
           APK_SHA256=$(sha256sum "$OUT_APK" | awk '{print $1}')
 
@@ -178,7 +178,7 @@ jobs:
         run: |
           PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           {
-            echo "## KeyForge Studio ${{ steps.version.outputs.tag_name }} (versionCode \`${{ steps.version.outputs.version_code }}\`)"
+            echo "## AE Manager ${{ steps.version.outputs.tag_name }} (versionCode \`${{ steps.version.outputs.version_code }}\`)"
             echo ""
             echo "- **Build type:** \`${BUILD_TYPE}\`"
             echo "- **APK:** \`${{ steps.version.outputs.apk_name }}\`"
@@ -199,7 +199,7 @@ jobs:
               if [ -n "$COMMITS" ]; then
                 echo "$COMMITS"
               else
-                echo "- Rilis awal KeyForge Studio."
+                echo "- Rilis awal AE Manager."
               fi
             fi
           } > CHANGELOG_RELEASE.md
@@ -208,7 +208,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KeyForge-Studio-${{ env.BUILD_TYPE }}-v${{ steps.version.outputs.version_name }}-${{ steps.version.outputs.version_code }}
+          name: AE-Manager-${{ env.BUILD_TYPE }}-v${{ steps.version.outputs.version_name }}-${{ steps.version.outputs.version_code }}
           path: ${{ steps.version.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 30
@@ -237,7 +237,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}
-          name: KeyForge Studio v${{ steps.version.outputs.version_name }} (build ${{ steps.version.outputs.version_code }})
+          name: AE Manager v${{ steps.version.outputs.version_name }} (build ${{ steps.version.outputs.version_code }})
           body_path: CHANGELOG_RELEASE.md
           files: ${{ steps.version.outputs.apk_path }}
           draft: false

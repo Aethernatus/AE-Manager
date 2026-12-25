@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "KeyForge Studio"
+rootProject.name = "AE Manager"
 
 include(":app")
