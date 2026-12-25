@@ -34,21 +34,19 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +65,8 @@ import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioColors
 
-private const val HEX_PAGE_SIZE = 512 // bytes per page (64 rows of 8 bytes)
+private const val MAX_UNDO_STEPS = 20
+private const val MAX_UNDO_TOTAL_BYTES = 16_000_000L
 
 /**
  * Multi-mode Smart Binary, Hex & ELF (.so) studio solving raw "Qwksos..." files.
@@ -75,7 +74,7 @@ private const val HEX_PAGE_SIZE = 512 // bytes per page (64 rows of 8 bytes)
  * - Smart Banner (auto magic detection & explanation)
  * - ELF .so Inspector (ABI, 32/64-bit, DT_NEEDED, safe patch notice)
  * - Strings Extractor (safe in-place patching with exact offsets & null-padding)
- * - Hex + ASCII Editor + Live Data Inspector (Int/UInt/Float/Double LE/BE)
+ * - Pro Hex Editor (Undo/Redo, Go To Offset, Hex/Text Search + Find Next, Replace All, Multi-Byte Edit, Live Editable Data Inspector)
  * - Decode / Transform (GZIP, Zlib, Base64 round-trip inside cursor-safe CodeEditorPanel)
  */
 @Composable
@@ -93,14 +92,40 @@ fun SmartBinaryEditorPanel(
     var activeMode by remember(fileName, inspection.format) {
         mutableStateOf(inspection.recommendedMode)
     }
-    var selectedOffset by remember { mutableIntStateOf(0) }
-    var littleEndian by remember { mutableStateOf(true) }
-    var hexPage by remember { mutableIntStateOf(0) }
-    var hexSearchQuery by remember { mutableStateOf("") }
     var stringFilter by remember { mutableStateOf("") }
+    var minStringLen by remember { mutableIntStateOf(4) }
+
+    val undoStack = remember(fileName) { mutableStateListOf<ByteArray>() }
+    val redoStack = remember(fileName) { mutableStateListOf<ByteArray>() }
+
+    fun commitBytes(newBytes: ByteArray, note: String) {
+        val prev = bytes.copyOf()
+        undoStack.add(prev)
+        redoStack.clear()
+        // Enforce both step count and total memory budget so large .bin files stay safe
+        while (undoStack.size > MAX_UNDO_STEPS ||
+            (undoStack.size > 1 && undoStack.sumOf { it.size.toLong() } > MAX_UNDO_TOTAL_BYTES)
+        ) {
+            undoStack.removeAt(0)
+        }
+        onBytesUpdated(newBytes, note)
+    }
+
+    fun performUndo() {
+        if (undoStack.isEmpty()) return
+        val previous = undoStack.removeAt(undoStack.lastIndex)
+        redoStack.add(bytes.copyOf())
+        onBytesUpdated(previous, "Undo diterapkan (${previous.size} B).")
+    }
+
+    fun performRedo() {
+        if (redoStack.isEmpty()) return
+        val next = redoStack.removeAt(redoStack.lastIndex)
+        undoStack.add(bytes.copyOf())
+        onBytesUpdated(next, "Redo diterapkan (${next.size} B).")
+    }
 
     var editingString by remember { mutableStateOf<ExtractedStringItem?>(null) }
-    var editingByteOffset by remember { mutableStateOf<Int?>(null) }
     var decodedBuffer by remember(fileName, inspection.decodedPreviewText) {
         mutableStateOf(inspection.decodedPreviewText ?: "")
     }
@@ -249,12 +274,39 @@ fun SmartBinaryEditorPanel(
             }
 
             BinaryEditorMode.STRINGS -> {
-                val filteredStrings = remember(inspection.strings, stringFilter) {
+                val extracted = remember(bytes, inspection.strings, minStringLen) {
+                    if (minStringLen == 4) inspection.strings
+                    else BinaryIntelEngine.extractStrings(
+                        if (bytes.size <= 4_000_000) bytes else bytes.copyOfRange(0, 2_000_000),
+                        minLen = minStringLen
+                    )
+                }
+                val filteredStrings = remember(extracted, stringFilter) {
                     val q = stringFilter.trim().lowercase()
-                    if (q.isEmpty()) inspection.strings
-                    else inspection.strings.filter { it.value.lowercase().contains(q) }
+                    if (q.isEmpty()) extracted
+                    else extracted.filter { it.value.lowercase().contains(q) }
                 }
                 Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Min panjang:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        for (len in listOf(3, 4, 6)) {
+                            FilterChip(
+                                selected = minStringLen == len,
+                                onClick = { minStringLen = len },
+                                label = { Text("≥$len", fontSize = 11.sp) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = stringFilter,
                         onValueChange = { stringFilter = it },
@@ -264,7 +316,7 @@ fun SmartBinaryEditorPanel(
                         colors = studioTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
                             .testTag("bin_strings_search")
                     )
                     if (filteredStrings.isEmpty()) {
@@ -332,209 +384,17 @@ fun SmartBinaryEditorPanel(
             }
 
             BinaryEditorMode.HEX -> {
-                val totalPages = ((bytes.size + HEX_PAGE_SIZE - 1) / HEX_PAGE_SIZE).coerceAtLeast(1)
-                val safePage = hexPage.coerceIn(0, totalPages - 1)
-                val pageStart = safePage * HEX_PAGE_SIZE
-                val pageEnd = minOf(bytes.size, pageStart + HEX_PAGE_SIZE)
-                val rowOffsets = remember(pageStart, pageEnd) {
-                    (pageStart until pageEnd step 8).toList()
-                }
-                val inspector = remember(bytes, selectedOffset, littleEndian) {
-                    BinaryIntelEngine.inspectDataAtOffset(bytes, selectedOffset, littleEndian)
-                }
-
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Hex search + pagination strip
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = hexSearchQuery,
-                            onValueChange = { hexSearchQuery = it },
-                            placeholder = { Text("Cari Hex (mis. 7F 45 4C 46)") },
-                            singleLine = true,
-                            colors = studioTextFieldColors(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("hex_search_input")
-                        )
-                        Button(onClick = {
-                            val idx = BinaryIntelEngine.findHexPattern(bytes, hexSearchQuery)
-                            if (idx >= 0) {
-                                selectedOffset = idx
-                                hexPage = idx / HEX_PAGE_SIZE
-                                onMessage("Ditemukan di offset 0x%X".format(idx))
-                            } else {
-                                onMessage("Pola hex tidak ditemukan.")
-                            }
-                        }) {
-                            Text("Cari")
-                        }
-                    }
-
-                    // Hex table header
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(cs.surface)
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Text("OFFSET", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = cs.primary, modifier = Modifier.width(62.dp))
-                        Text("HEX (8 BYTE)", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = cs.primary, modifier = Modifier.weight(1f))
-                        Text("ASCII", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = cs.primary, modifier = Modifier.width(72.dp))
-                    }
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(studio.codeSurface),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        items(rowOffsets, key = { it }) { rowOff ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "%06X".format(rowOff),
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 11.sp,
-                                    color = studio.textMuted,
-                                    modifier = Modifier.width(56.dp)
-                                )
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    for (c in 0 until 8) {
-                                        val off = rowOff + c
-                                        if (off < bytes.size) {
-                                            val isSelected = off == selectedOffset
-                                            val b = bytes[off].toInt() and 0xFF
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(if (isSelected) cs.primary else androidx.compose.ui.graphics.Color.Transparent)
-                                                    .clickable {
-                                                        if (selectedOffset == off) editingByteOffset = off
-                                                        else selectedOffset = off
-                                                    }
-                                                    .padding(horizontal = 3.dp, vertical = 3.dp)
-                                            ) {
-                                                Text(
-                                                    text = "%02X".format(b),
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontSize = 11.sp,
-                                                    color = if (isSelected) cs.onPrimary else cs.onSurface
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                val ascii = buildString {
-                                    for (c in 0 until 8) {
-                                        val off = rowOff + c
-                                        if (off < bytes.size) {
-                                            val b = bytes[off].toInt() and 0xFF
-                                            append(if (b in 32..126) b.toChar() else '.')
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = ascii,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 11.sp,
-                                    color = studio.verified,
-                                    modifier = Modifier.width(68.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Page navigation + Edit Byte button
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(cs.surface)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TextButton(onClick = { if (safePage > 0) hexPage = safePage - 1 }, enabled = safePage > 0) {
-                            Text("Prev")
-                        }
-                        Text(
-                            text = "Hal ${safePage + 1}/$totalPages",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant
-                        )
-                        TextButton(onClick = { if (safePage < totalPages - 1) hexPage = safePage + 1 }, enabled = safePage < totalPages - 1) {
-                            Text("Next")
-                        }
-                        OutlinedButton(
-                            onClick = { editingByteOffset = selectedOffset },
-                            enabled = bytes.isNotEmpty()
-                        ) {
-                            Text("Edit Byte")
-                        }
-                    }
-
-                    // Live Data Inspector Strip
-                    Surface(
-                        color = cs.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Data Inspector • 0x%06X".format(inspector.offset),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.primary
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(cs.primaryContainer)
-                                        .clickable { littleEndian = !littleEndian }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = if (littleEndian) "Little Endian" else "Big Endian",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onPrimaryContainer
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Int8: ${inspector.int8 ?: "-"}  UInt8: ${inspector.uint8 ?: "-"}  Int16: ${inspector.int16 ?: "-"}  Int32: ${inspector.int32 ?: "-"}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                color = cs.onSurface
-                            )
-                            Text(
-                                text = "Float: ${inspector.float32?.let { "%.4f".format(it) } ?: "-"}  Text: \"${inspector.utf8Preview}\"",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
+                HexEditorPanel(
+                    bytes = bytes,
+                    isElfSo = inspection.elfMetadata != null,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty(),
+                    onUndo = { performUndo() },
+                    onRedo = { performRedo() },
+                    onBytesUpdated = { updated, note -> commitBytes(updated, note) },
+                    onMessage = onMessage,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             BinaryEditorMode.DECODE -> {
@@ -556,7 +416,7 @@ fun SmartBinaryEditorPanel(
                             runCatching {
                                 BinaryIntelEngine.reencodeTransform(decodedBuffer, inspection.transformEncoding)
                             }.onSuccess { reencoded ->
-                                onBytesUpdated(
+                                commitBytes(
                                     reencoded,
                                     "Berhasil mengodekan ulang (${inspection.transformEncoding.label}, ${reencoded.size} B)."
                                 )
@@ -621,7 +481,7 @@ fun SmartBinaryEditorPanel(
                 Button(onClick = {
                     when (val res = BinaryIntelEngine.patchString(bytes, item, replacement, allowResize)) {
                         is PatchResult.Success -> {
-                            onBytesUpdated(res.updatedBytes, res.note)
+                            commitBytes(res.updatedBytes, res.note)
                             editingString = null
                         }
                         is PatchResult.Error -> dialogError = res.message
@@ -632,52 +492,6 @@ fun SmartBinaryEditorPanel(
             },
             dismissButton = {
                 TextButton(onClick = { editingString = null }) { Text("Batal") }
-            }
-        )
-    }
-
-    // Single-byte Hex edit dialog
-    editingByteOffset?.let { off ->
-        var hexInput by remember(off) { mutableStateOf("%02X".format(bytes[off].toInt() and 0xFF)) }
-        var hexErr by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { editingByteOffset = null },
-            title = { Text("Edit Byte di 0x%06X".format(off)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = hexInput,
-                        onValueChange = {
-                            hexInput = it.uppercase().filter { ch -> ch in "0123456789ABCDEF" }.take(2)
-                            hexErr = null
-                        },
-                        label = { Text("Nilai Hex (00–FF)") },
-                        singleLine = true,
-                        colors = studioTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (hexErr != null) {
-                        Text(hexErr ?: "", color = cs.error, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val parsed = hexInput.toIntOrNull(16)
-                    if (parsed == null || parsed !in 0..255) {
-                        hexErr = "Masukkan nilai hex 2 digit (00 sampai FF)."
-                    } else {
-                        val updated = BinaryIntelEngine.editByte(bytes, off, parsed)
-                        onBytesUpdated(updated, "Byte 0x%06X diubah ke 0x%02X.".format(off, parsed))
-                        editingByteOffset = null
-                    }
-                }) {
-                    Text("Simpan Byte")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingByteOffset = null }) { Text("Batal") }
             }
         )
     }

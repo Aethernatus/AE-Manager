@@ -77,6 +77,23 @@ data class DataInspectorSnapshot(
     val utf8Preview: String
 )
 
+enum class InspectorValueType(val label: String, val byteWidth: Int, val hint: String) {
+    INT8("Int8", 1, "-128 s.d. 127"),
+    UINT8("UInt8", 1, "0 s.d. 255"),
+    INT16("Int16", 2, "-32768 s.d. 32767"),
+    UINT16("UInt16", 2, "0 s.d. 65535"),
+    INT32("Int32", 4, "Bilangan bulat 32-bit"),
+    UINT32("UInt32", 4, "0 s.d. 4294967295"),
+    INT64("Int64", 8, "Bilangan bulat 64-bit"),
+    FLOAT32("Float32", 4, "Desimal 32-bit (mis. 3.14)"),
+    DOUBLE64("Double64", 8, "Desimal 64-bit (mis. 3.14159)")
+}
+
+enum class TextSearchEncoding(val label: String) {
+    UTF8("UTF-8"),
+    UTF16LE("UTF-16LE")
+}
+
 data class BinaryInspectionResult(
     val format: DetectedBinaryFormat,
     val recommendedMode: BinaryEditorMode,
@@ -100,7 +117,7 @@ sealed class PatchResult {
  */
 object BinaryIntelEngine {
 
-    private const val MAX_EXTRACTED_STRINGS = 400
+    private const val MAX_EXTRACTED_STRINGS = 2000
     private const val MIN_STRING_LEN = 4
 
     fun inspect(bytes: ByteArray, fileName: String = ""): BinaryInspectionResult {
@@ -146,10 +163,10 @@ object BinaryIntelEngine {
             else -> Unit
         }
 
-        val strings = if (bytes.size <= 2_500_000) {
+        val strings = if (bytes.size <= 4_000_000) {
             extractStrings(bytes)
         } else {
-            extractStrings(bytes.copyOfRange(0, 1_000_000))
+            extractStrings(bytes.copyOfRange(0, 2_000_000))
         }
 
         val recommended = when {
@@ -369,19 +386,283 @@ object BinaryIntelEngine {
         return copy
     }
 
-    fun findHexPattern(bytes: ByteArray, hexQuery: String): Int {
-        val clean = hexQuery.replace(Regex("[^0-9a-fA-F]"), "")
-        if (clean.length < 2 || clean.length % 2 != 0) return -1
-        val pattern = ByteArray(clean.length / 2) { i ->
+    fun parseHexBytes(hexQuery: String): ByteArray? {
+        val strippedPrefixes = hexQuery.replace(Regex("0[xX]"), "")
+        val clean = strippedPrefixes.replace(Regex("[\\s,;:_-]+"), "")
+        if (clean.isEmpty() || clean.length % 2 != 0) return null
+        if (!clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+        return ByteArray(clean.length / 2) { i ->
             clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
         }
-        outer@ for (i in 0..(bytes.size - pattern.size)) {
+    }
+
+    fun formatBytesHex(bytes: ByteArray): String =
+        bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+
+    fun parseOffsetInput(input: String, maxSize: Int): Int? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || maxSize <= 0) return null
+        val parsed: Long? = when {
+            trimmed.startsWith("0x", ignoreCase = true) ->
+                trimmed.substring(2).toLongOrNull(16)
+            trimmed.endsWith("h", ignoreCase = true) ->
+                trimmed.dropLast(1).toLongOrNull(16)
+            trimmed.any { it in 'a'..'f' || it in 'A'..'F' } ->
+                trimmed.toLongOrNull(16)
+            else ->
+                trimmed.toLongOrNull(10)
+        }
+        return parsed?.takeIf { it in 0L until maxSize.toLong() }?.toInt()
+    }
+
+    fun findHexPattern(
+        bytes: ByteArray,
+        hexQuery: String,
+        startOffset: Int = 0,
+        wrapAround: Boolean = true
+    ): Int {
+        val pattern = parseHexBytes(hexQuery) ?: return -1
+        return findBytePattern(bytes, pattern, startOffset, wrapAround)
+    }
+
+    fun findTextPattern(
+        bytes: ByteArray,
+        query: String,
+        encoding: TextSearchEncoding = TextSearchEncoding.UTF8,
+        startOffset: Int = 0,
+        wrapAround: Boolean = true,
+        caseSensitive: Boolean = false
+    ): Pair<Int, Int> {
+        if (query.isEmpty() || bytes.isEmpty()) return -1 to 0
+        val charset = if (encoding == TextSearchEncoding.UTF16LE) Charsets.UTF_16LE else Charsets.UTF_8
+        val pattern = query.toByteArray(charset)
+        if (pattern.isEmpty() || pattern.size > bytes.size) return -1 to 0
+
+        if (caseSensitive) {
+            return findBytePattern(bytes, pattern, startOffset, wrapAround) to pattern.size
+        }
+
+        val lowerPattern = query.lowercase(Locale.ROOT).toByteArray(charset)
+        if (lowerPattern.size != pattern.size) {
+            return findBytePattern(bytes, pattern, startOffset, wrapAround) to pattern.size
+        }
+        val safeStart = startOffset.coerceIn(0, bytes.size - 1)
+        val maxIdx = bytes.size - pattern.size
+
+        fun matchesCaseInsensitive(at: Int): Boolean {
+            if (encoding == TextSearchEncoding.UTF16LE) {
+                var i = 0
+                while (i + 1 < pattern.size) {
+                    val b0 = bytes[at + i].toInt() and 0xFF
+                    val b1 = bytes[at + i + 1].toInt() and 0xFF
+                    val p0 = lowerPattern[i].toInt() and 0xFF
+                    val p1 = lowerPattern[i + 1].toInt() and 0xFF
+                    val foldedB0 = if (b1 == 0 && b0 in 65..90) b0 + 32 else b0
+                    if (foldedB0 != p0 || b1 != p1) return false
+                    i += 2
+                }
+                return true
+            } else {
+                for (i in lowerPattern.indices) {
+                    val b = bytes[at + i].toInt() and 0xFF
+                    val folded = if (b in 65..90) b + 32 else b
+                    if (folded != (lowerPattern[i].toInt() and 0xFF)) return false
+                }
+                return true
+            }
+        }
+
+        for (i in safeStart..maxIdx) {
+            if (matchesCaseInsensitive(i)) return i to pattern.size
+        }
+        if (wrapAround && safeStart > 0) {
+            val end = minOf(safeStart - 1, maxIdx)
+            for (i in 0..end) {
+                if (matchesCaseInsensitive(i)) return i to pattern.size
+            }
+        }
+        return -1 to 0
+    }
+
+    private fun findBytePattern(
+        bytes: ByteArray,
+        pattern: ByteArray,
+        startOffset: Int = 0,
+        wrapAround: Boolean = true
+    ): Int {
+        if (pattern.isEmpty() || pattern.size > bytes.size) return -1
+        val safeStart = startOffset.coerceIn(0, bytes.size - 1)
+        val maxIdx = bytes.size - pattern.size
+        outer@ for (i in safeStart..maxIdx) {
             for (j in pattern.indices) {
                 if (bytes[i + j] != pattern[j]) continue@outer
             }
             return i
         }
+        if (wrapAround && safeStart > 0) {
+            val end = minOf(safeStart - 1, maxIdx)
+            outerWrap@ for (i in 0..end) {
+                for (j in pattern.indices) {
+                    if (bytes[i + j] != pattern[j]) continue@outerWrap
+                }
+                return i
+            }
+        }
         return -1
+    }
+
+    /**
+     * Overwrites or inserts arbitrary bytes starting at [offset].
+     */
+    fun patchBytes(
+        bytes: ByteArray,
+        offset: Int,
+        newBytes: ByteArray,
+        insertMode: Boolean = false
+    ): PatchResult {
+        if (newBytes.isEmpty()) return PatchResult.Error("Data byte baru kosong.")
+        if (insertMode) {
+            if (offset < 0 || offset > bytes.size) {
+                return PatchResult.Error("Offset sisip di luar ukuran file.")
+            }
+            val out = ByteArrayOutputStream(bytes.size + newBytes.size)
+            out.write(bytes, 0, offset)
+            out.write(newBytes)
+            out.write(bytes, offset, bytes.size - offset)
+            return PatchResult.Success(
+                out.toByteArray(),
+                "${newBytes.size} byte disisipkan di 0x%06X.".format(offset)
+            )
+        } else {
+            if (offset < 0 || offset + newBytes.size > bytes.size) {
+                return PatchResult.Error(
+                    "Rentang melebihi akhir file (tersisa ${(bytes.size - offset).coerceAtLeast(0)} byte dari 0x%06X).".format(offset)
+                )
+            }
+            val copy = bytes.copyOf()
+            System.arraycopy(newBytes, 0, copy, offset, newBytes.size)
+            return PatchResult.Success(
+                copy,
+                "${newBytes.size} byte ditimpa di 0x%06X (ukuran file tetap).".format(offset)
+            )
+        }
+    }
+
+    fun deleteBytes(bytes: ByteArray, offset: Int, count: Int): PatchResult {
+        if (count <= 0) return PatchResult.Error("Jumlah byte yang dihapus harus lebih dari 0.")
+        if (offset < 0 || offset + count > bytes.size) {
+            return PatchResult.Error("Rentang hapus melebihi akhir file.")
+        }
+        val out = ByteArrayOutputStream(bytes.size - count)
+        out.write(bytes, 0, offset)
+        out.write(bytes, offset + count, bytes.size - (offset + count))
+        return PatchResult.Success(
+            out.toByteArray(),
+            "$count byte dihapus mulai dari 0x%06X.".format(offset)
+        )
+    }
+
+    fun fillRange(bytes: ByteArray, offset: Int, count: Int, fillByte: Int, insertMode: Boolean = false): PatchResult {
+        if (count <= 0 || count > 1_048_576) {
+            return PatchResult.Error("Jumlah byte harus antara 1 dan 1.048.576.")
+        }
+        val block = ByteArray(count) { (fillByte and 0xFF).toByte() }
+        return patchBytes(bytes, offset, block, insertMode)
+    }
+
+    fun replaceAllHex(
+        bytes: ByteArray,
+        findHex: String,
+        replaceHex: String,
+        allowResize: Boolean = false
+    ): PatchResult {
+        val findPat = parseHexBytes(findHex)
+            ?: return PatchResult.Error("Pola Hex pencarian tidak valid (gunakan pasangan digit 00–FF).")
+        val repPat = parseHexBytes(replaceHex)
+            ?: return PatchResult.Error("Pola Hex pengganti tidak valid (gunakan pasangan digit 00–FF).")
+        if (findPat.size != repPat.size && !allowResize) {
+            return PatchResult.Error(
+                "Panjang pola tidak sama (${findPat.size}B vs ${repPat.size}B). " +
+                    "Aktifkan izin ubah ukuran jika tetap ingin mengganti."
+            )
+        }
+
+        val out = ByteArrayOutputStream(bytes.size)
+        var i = 0
+        var count = 0
+        while (i < bytes.size) {
+            val match = i + findPat.size <= bytes.size &&
+                findPat.indices.all { j -> bytes[i + j] == findPat[j] }
+            if (match) {
+                out.write(repPat)
+                i += findPat.size
+                count++
+            } else {
+                out.write(bytes[i].toInt())
+                i++
+            }
+        }
+        return if (count == 0) {
+            PatchResult.Error("Pola Hex tidak ditemukan di dalam file.")
+        } else {
+            PatchResult.Success(
+                out.toByteArray(),
+                "$count kemunculan diganti (${findPat.size}B → ${repPat.size}B)."
+            )
+        }
+    }
+
+    fun encodeInspectorValue(
+        rawValue: String,
+        type: InspectorValueType,
+        littleEndian: Boolean
+    ): ByteArray? {
+        val trimmed = rawValue.trim()
+        if (trimmed.isEmpty()) return null
+        val order = if (littleEndian) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
+        val bb = ByteBuffer.allocate(type.byteWidth).order(order)
+        return runCatching {
+            when (type) {
+                InspectorValueType.INT8 -> {
+                    val v = trimmed.toInt()
+                    require(v in Byte.MIN_VALUE..Byte.MAX_VALUE)
+                    bb.put(v.toByte())
+                }
+                InspectorValueType.UINT8 -> {
+                    val v = trimmed.toInt()
+                    require(v in 0..255)
+                    bb.put(v.toByte())
+                }
+                InspectorValueType.INT16 -> {
+                    val v = trimmed.toInt()
+                    require(v in Short.MIN_VALUE..Short.MAX_VALUE)
+                    bb.putShort(v.toShort())
+                }
+                InspectorValueType.UINT16 -> {
+                    val v = trimmed.toInt()
+                    require(v in 0..65535)
+                    bb.putShort(v.toShort())
+                }
+                InspectorValueType.INT32 -> bb.putInt(trimmed.toInt())
+                InspectorValueType.UINT32 -> {
+                    val v = trimmed.toLong()
+                    require(v in 0L..0xFFFFFFFFL)
+                    bb.putInt(v.toInt())
+                }
+                InspectorValueType.INT64 -> bb.putLong(trimmed.toLong())
+                InspectorValueType.FLOAT32 -> {
+                    val v = trimmed.replace(',', '.').toFloat()
+                    require(!v.isNaN())
+                    bb.putFloat(v)
+                }
+                InspectorValueType.DOUBLE64 -> {
+                    val v = trimmed.replace(',', '.').toDouble()
+                    require(!v.isNaN())
+                    bb.putDouble(v)
+                }
+            }
+            bb.array()
+        }.getOrNull()
     }
 
     fun reencodeTransform(decodedText: String, encoding: TransformEncoding): ByteArray {

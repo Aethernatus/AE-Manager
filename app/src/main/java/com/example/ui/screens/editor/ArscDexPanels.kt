@@ -15,15 +15,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.editor.ApkProToolsEngine
+import com.example.ui.components.SafFileHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,9 +72,57 @@ fun ArscEditorPanel(
 ) {
     val cs = MaterialTheme.colorScheme
     val studio = LocalStudioColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<ArscStringEntry?>(null) }
+    var showBatchReplace by remember { mutableStateOf(false) }
+    var statusNote by remember { mutableStateOf<String?>(null) }
     val pendingEdits = remember { mutableStateMapOf<Pair<String, String>, String>() }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val json = withContext(Dispatchers.Default) {
+                        ApkProToolsEngine.exportArscStringsJson(entries)
+                    }
+                    withContext(Dispatchers.IO) {
+                        SafFileHelper.writeBytesToUri(context, uri, json.toByteArray(Charsets.UTF_8))
+                    }
+                }.onSuccess { statusNote = "JSON string diekspor (${entries.size} entri)." }
+                    .onFailure { statusNote = "Gagal ekspor JSON: ${it.message}" }
+            }
+        }
+    }
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val raw = withContext(Dispatchers.IO) {
+                        SafFileHelper.readBytesFromUri(context, uri, 8 * 1024 * 1024)
+                    }
+                    withContext(Dispatchers.Default) {
+                        ApkProToolsEngine.importArscStringsJson(String(raw, Charsets.UTF_8))
+                    }
+                }.onSuccess { imported ->
+                    val validKeys = entries.map { it.resourceIdHex to it.configQualifier }.toSet()
+                    var count = 0
+                    imported.forEach { (k, v) ->
+                        if (k in validKeys) {
+                            pendingEdits[k] = v
+                            count++
+                        }
+                    }
+                    statusNote = "$count string dimuat dari JSON. Tekan Simpan untuk menerapkan."
+                }.onFailure { statusNote = "Gagal impor JSON: ${it.message}" }
+            }
+        }
+    }
 
     val filtered = remember(entries, query) {
         val q = query.trim().lowercase()
@@ -76,7 +138,7 @@ fun ArscEditorPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -102,6 +164,88 @@ fun ArscEditorPanel(
                     Text("Simpan (${pendingEdits.size})")
                 }
             }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = false,
+                onClick = { showBatchReplace = true },
+                label = { Text("Ganti Massal") },
+                leadingIcon = { Icon(Icons.Outlined.FindReplace, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            )
+            FilterChip(
+                selected = false,
+                onClick = { exportJsonLauncher.launch("arsc_strings.json") },
+                label = { Text("Ekspor JSON") },
+                leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            )
+            FilterChip(
+                selected = false,
+                onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                label = { Text("Impor JSON") },
+                leadingIcon = { Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            )
+        }
+        statusNote?.let { note ->
+            Text(
+                text = note,
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.primary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+        if (showBatchReplace) {
+            var findStr by remember { mutableStateOf("") }
+            var replaceStr by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showBatchReplace = false },
+                title = { Text("Ganti Massal String ARSC") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = findStr,
+                            onValueChange = { findStr = it },
+                            label = { Text("Cari teks") },
+                            singleLine = true,
+                            colors = studioTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = replaceStr,
+                            onValueChange = { replaceStr = it },
+                            label = { Text("Ganti menjadi") },
+                            singleLine = true,
+                            colors = studioTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = findStr.isNotEmpty(),
+                        onClick = {
+                            var changed = 0
+                            entries.forEach { e ->
+                                val key = e.resourceIdHex to e.configQualifier
+                                val baseVal = pendingEdits[key] ?: e.value
+                                if (baseVal.contains(findStr)) {
+                                    pendingEdits[key] = baseVal.replace(findStr, replaceStr)
+                                    changed++
+                                }
+                            }
+                            statusNote = "$changed string diubah. Tekan Simpan untuk menerapkan ke ARSC."
+                            showBatchReplace = false
+                        }
+                    ) { Text("Ganti Semua") }
+                },
+                dismissButton = { TextButton(onClick = { showBatchReplace = false }) { Text("Batal") } }
+            )
         }
 
         LazyColumn(

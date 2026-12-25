@@ -4,8 +4,13 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.editor.AbiStats
+import com.example.core.editor.ApkDiffReport
 import com.example.core.editor.ApkEntryItem
 import com.example.core.editor.ApkEntryKind
+import com.example.core.editor.ApkGlobalSearchHit
+import com.example.core.editor.ApkManifestSummary
+import com.example.core.editor.ApkProToolsEngine
 import com.example.core.editor.ApkWorkspaceEngine
 import com.example.core.editor.ArscStringEntry
 import com.example.core.editor.BinaryInspectionResult
@@ -78,7 +83,12 @@ data class EditorUiState(
     val selectedKindFilter: ApkEntryKind? = null,
     val activeDocument: ActiveDocument? = null,
     val statusMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isGlobalSearching: Boolean = false,
+    val globalSearchHits: List<ApkGlobalSearchHit> = emptyList(),
+    val cloneManifestSummary: ApkManifestSummary? = null,
+    val abiStatsList: List<AbiStats>? = null,
+    val diffReport: ApkDiffReport? = null
 )
 
 class EditorViewModel(
@@ -617,4 +627,153 @@ class EditorViewModel(
             }
         }
     }
+
+    // ---- MT-Pro Style Developer Tools ----
+
+    fun openApkEntryByPath(entryPath: String) {
+        val entry = _uiState.value.apkEntries.firstOrNull { it.path == entryPath }
+            ?: overrides[entryPath]?.let { bytes ->
+                ApkEntryItem(
+                    path = entryPath,
+                    sizeBytes = bytes.size.toLong(),
+                    compressedSizeBytes = 0L,
+                    isStored = false,
+                    kind = ApkWorkspaceEngine.classifyEntry(entryPath),
+                    isModified = true
+                )
+            }
+        if (entry != null) openApkEntry(entry)
+    }
+
+    fun runGlobalSearch(query: String) {
+        val apk = _uiState.value.apkWorkspaceFile ?: return
+        val deleted = _uiState.value.deletedPaths
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGlobalSearching = true, globalSearchHits = emptyList()) }
+            val hits = runCatching {
+                withContext(Dispatchers.IO) {
+                    ApkProToolsEngine.searchInsideApk(apk, overrides.toMap(), deleted, query)
+                }
+            }.getOrElse { err ->
+                _uiState.update { it.copy(isGlobalSearching = false, errorMessage = "Gagal mencari: ${err.message}") }
+                return@launch
+            }
+            _uiState.update {
+                it.copy(
+                    isGlobalSearching = false,
+                    globalSearchHits = hits,
+                    statusMessage = if (hits.isEmpty()) "Tidak ada kecocokan untuk \"$query\"." else "${hits.size} kecocokan ditemukan."
+                )
+            }
+        }
+    }
+
+    fun clearGlobalSearch() = _uiState.update { it.copy(globalSearchHits = emptyList(), isGlobalSearching = false) }
+
+    fun openCloneDialog() {
+        val apk = _uiState.value.apkWorkspaceFile ?: return
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { ApkProToolsEngine.readManifestSummary(apk, overrides.toMap()) }
+            }.onSuccess { summary ->
+                _uiState.update { it.copy(cloneManifestSummary = summary) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = "Gagal membaca Manifest untuk Clone: ${err.message}") }
+            }
+        }
+    }
+
+    fun dismissCloneDialog() = _uiState.update { it.copy(cloneManifestSummary = null) }
+
+    fun applyApkClone(newPkg: String, newAppName: String?, newVerName: String?, newVerCode: Int?) {
+        val apk = _uiState.value.apkWorkspaceFile ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Menerapkan Clone/Identitas APK…", cloneManifestSummary = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    ApkProToolsEngine.applyApkClone(apk, overrides.toMap(), newPkg, newAppName, newVerName, newVerCode)
+                }
+            }.onSuccess { updatedMap ->
+                updatedMap.forEach { (k, v) -> overrides[k] = v }
+                refreshModifiedState("AndroidManifest.xml")
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = "Clone siap ($newPkg). Tekan Quick Build & Sign untuk membangun!"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = "Gagal clone APK: ${err.message}") }
+            }
+        }
+    }
+
+    fun openAbiOptimizerDialog() {
+        val apk = _uiState.value.apkWorkspaceFile ?: return
+        val deleted = _uiState.value.deletedPaths
+        viewModelScope.launch {
+            val stats = withContext(Dispatchers.IO) {
+                ApkProToolsEngine.listNativeAbis(apk, overrides.toMap(), deleted)
+            }
+            _uiState.update { it.copy(abiStatsList = stats) }
+        }
+    }
+
+    fun dismissAbiOptimizerDialog() = _uiState.update { it.copy(abiStatsList = null) }
+
+    fun applyAbiCleanup(abisToRemove: Set<String>, stripOldMetaInf: Boolean) {
+        val entries = _uiState.value.apkEntries
+        val nextDeleted = _uiState.value.deletedPaths.toMutableSet()
+        var removedCount = 0
+        for (entry in entries) {
+            if (abisToRemove.any { abi -> entry.path.startsWith("lib/$abi/") }) {
+                if (nextDeleted.add(entry.path)) removedCount++
+            }
+            if (stripOldMetaInf && entry.path.uppercase().startsWith("META-INF/")) {
+                val upper = entry.path.uppercase()
+                if (upper.endsWith(".RSA") || upper.endsWith(".DSA") || upper.endsWith(".EC") ||
+                    upper.endsWith(".SF") || upper == "META-INF/MANIFEST.MF"
+                ) {
+                    if (nextDeleted.add(entry.path)) removedCount++
+                }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                deletedPaths = nextDeleted,
+                abiStatsList = null,
+                statusMessage = "$removedCount file ditandai untuk dibersihkan saat rebuild."
+            )
+        }
+    }
+
+    fun compareWorkspaceWithUri(context: Context, otherApkUri: Uri) {
+        val workspaceApk = _uiState.value.apkWorkspaceFile ?: return
+        val workspaceName = _uiState.value.apkName ?: "Workspace"
+        val deleted = _uiState.value.deletedPaths
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Membandingkan kedua APK…") }
+            runCatching {
+                val otherName = SafFileHelper.getDisplayName(context, otherApkUri)
+                val otherTemp = File(repository.workspaceCacheDir, "cmp_${System.currentTimeMillis()}_${repository.sanitizeFileName(otherName)}")
+                withContext(Dispatchers.IO) {
+                    SafFileHelper.copyUriToFile(context, otherApkUri, otherTemp)
+                    ApkProToolsEngine.compareApks(
+                        baseApk = otherTemp,
+                        baseName = otherName,
+                        targetApk = workspaceApk,
+                        targetName = workspaceName,
+                        targetOverrides = overrides.toMap(),
+                        targetDeleted = deleted
+                    ).also { otherTemp.delete() }
+                }
+            }.onSuccess { report ->
+                _uiState.update { it.copy(isBusy = false, diffReport = report) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = "Gagal membandingkan APK: ${err.message}") }
+            }
+        }
+    }
+
+    fun dismissDiffReport() = _uiState.update { it.copy(diffReport = null) }
 }

@@ -54,6 +54,22 @@ class SignViewModel(private val repository: KeyForgeRepository) : ViewModel() {
     val savedKeystores: StateFlow<List<KeystoreRecord>> = repository.keystores
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    init {
+        val preset = repository.loadSigningPreset()
+        _uiState.update { it.copy(options = preset.toSigningOptions()) }
+        viewModelScope.launch {
+            savedKeystores.collect { list ->
+                if (_uiState.value.selectedVaultKeystore == null && _uiState.value.externalKeystoreBytes == null && list.isNotEmpty()) {
+                    val lastId = repository.loadSigningPreset().lastKeystoreId
+                    val match = list.firstOrNull { it.id == lastId }
+                    if (match != null) {
+                        _uiState.update { it.copy(selectedVaultKeystore = match, alias = match.defaultAlias) }
+                    }
+                }
+            }
+        }
+    }
+
     fun clearFeedback() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
     }
@@ -91,6 +107,7 @@ class SignViewModel(private val repository: KeyForgeRepository) : ViewModel() {
     }
 
     fun selectVaultKeystore(record: KeystoreRecord) {
+        repository.saveLastKeystoreId(record.id)
         _uiState.update {
             it.copy(
                 selectedVaultKeystore = record,
@@ -127,7 +144,96 @@ class SignViewModel(private val repository: KeyForgeRepository) : ViewModel() {
     fun updateKeyPassword(value: String) = _uiState.update { it.copy(keyPassword = value) }
     fun updateSameKeyPassword(same: Boolean) = _uiState.update { it.copy(sameKeyPassword = same) }
     fun updateOptions(transform: (SigningOptions) -> SigningOptions) {
-        _uiState.update { it.copy(options = transform(it.options)) }
+        _uiState.update {
+            val next = transform(it.options)
+            repository.saveSigningOptions(next)
+            it.copy(options = next)
+        }
+    }
+
+    /**
+     * Zero-config 1-tap signing using the auto-provisioned Quick Debug Key
+     * (password wrapped in AndroidKeyStore AES-256-GCM) and saved scheme preset.
+     */
+    fun quickSignWithAutoKey(apkFileOverride: File? = null, displayNameOverride: String? = null) {
+        val state = _uiState.value
+        val apkFile = apkFileOverride ?: state.selectedApkFile
+        val apkName = displayNameOverride ?: state.selectedApkName ?: apkFile?.name ?: "app.apk"
+        if (apkFile == null || !apkFile.exists()) {
+            _uiState.update { it.copy(errorMessage = "Pilih atau rebuild file APK terlebih dahulu.") }
+            return
+        }
+
+        if (apkFileOverride != null) {
+            _uiState.update {
+                it.copy(selectedApkFile = apkFileOverride, selectedApkName = apkName, result = null)
+            }
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isSigning = true, currentStage = SigningStage.VALIDATING, errorMessage = null, result = null)
+            }
+            var debugPass: CharArray? = null
+            try {
+                val (record, pass) = repository.ensureQuickDebugKeystore()
+                debugPass = pass
+                val ksBytes = withContext(Dispatchers.IO) { repository.readKeystoreBytes(record) }
+                val keyMaterial = withContext(Dispatchers.Default) {
+                    KeystoreManager.loadKeyMaterial(ksBytes, pass.copyOf(), record.defaultAlias, pass.copyOf())
+                }
+                val presetOptions = repository.loadSigningPreset().toSigningOptions()
+                val outBase = apkName.removeSuffix(".apk")
+                val outApk = File(repository.outputsCacheDir, "${repository.sanitizeFileName(outBase)}_signed.apk")
+                val outIdSig = if (presetOptions.enableV4) {
+                    File(repository.outputsCacheDir, "${outApk.name}.idsig")
+                } else null
+
+                val result = withContext(Dispatchers.IO) {
+                    ApkSigningEngine.signApk(
+                        inputApk = apkFile,
+                        outputApk = outApk,
+                        keyMaterial = keyMaterial,
+                        options = presetOptions,
+                        v4OutputFile = outIdSig,
+                        onProgress = { stage -> _uiState.update { it.copy(currentStage = stage) } }
+                    )
+                }
+
+                repository.logOperation(
+                    type = "QUICK_SIGN",
+                    targetFileName = outApk.name,
+                    keystoreName = record.displayName,
+                    alias = keyMaterial.alias,
+                    schemesSummary = result.verificationReport.schemesSummary,
+                    status = if (result.verificationReport.status == VerificationStatus.VERIFIED) "SUCCESS" else "WARNING",
+                    message = "Quick Build & Sign tanpa config selesai (${result.verificationReport.schemesSummary}).",
+                    outputSha256 = result.outputSha256
+                )
+
+                _uiState.update {
+                    it.copy(
+                        selectedVaultKeystore = record,
+                        alias = record.defaultAlias,
+                        options = presetOptions,
+                        isSigning = false,
+                        currentStage = SigningStage.DONE,
+                        result = result,
+                        statusMessage = "Quick Build & Sign selesai & terverifikasi!"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSigning = false,
+                        currentStage = null,
+                        errorMessage = "Gagal Quick Sign: ${e.message}"
+                    )
+                }
+            } finally {
+                debugPass?.fill('\u0000')
+            }
+        }
     }
 
     fun signNow() {

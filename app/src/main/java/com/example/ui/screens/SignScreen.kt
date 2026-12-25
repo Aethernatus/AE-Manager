@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Save
@@ -151,6 +152,22 @@ fun SignScreen(
                     Icon(Icons.Outlined.FolderOpen, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(if (state.selectedApkName == null) "Pilih File APK" else "Ganti File APK")
+                }
+                if (state.selectedApkName != null) {
+                    Button(
+                        onClick = { viewModel.quickSignWithAutoKey() },
+                        enabled = !state.isSigning,
+                        modifier = Modifier.fillMaxWidth().testTag("sign_quick_auto_button")
+                    ) {
+                        Icon(Icons.Outlined.FlashOn, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Quick Sign Tanpa Config (Dev Key)")
+                    }
+                    Text(
+                        text = "Otomatis memakai kunci debug bawaan & preset skema terakhir Anda tanpa input password.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant
+                    )
                 }
             }
         }

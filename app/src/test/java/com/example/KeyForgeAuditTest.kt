@@ -13,15 +13,19 @@ import com.example.core.crypto.KeystoreGenerationRequest
 import com.example.core.crypto.KeystoreManager
 import com.example.core.crypto.SigningOptions
 import com.example.core.crypto.VerificationStatus
+import com.example.core.editor.ApkProToolsEngine
 import com.example.core.editor.ApkWorkspaceEngine
+import com.example.core.editor.ArscStringEntry
 import com.example.core.editor.BinaryIntelEngine
 import com.example.core.editor.CodeLanguage
 import com.example.core.editor.CodeTextEngine
 import com.example.core.editor.DetectedBinaryFormat
 import com.example.core.editor.DexSmaliEngine
+import com.example.core.editor.InspectorValueType
 import com.example.core.editor.PatchResult
 import com.example.core.editor.SmaliAssembleResult
 import com.example.core.editor.SyntaxHighlightTransformation
+import com.example.core.editor.TextSearchEncoding
 import com.example.core.editor.TransformEncoding
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -240,6 +244,75 @@ class KeyForgeAuditTest {
         assertEquals("{\"mode\":\"edited\"}", BinaryIntelEngine.inspect(reencoded).decodedPreviewText)
     }
 
+    @Test
+    fun audit_hex_editor_pro_operations() {
+        val sample = byteArrayOf(0x00, 0x11, 0x22, 0x33) +
+            "KeyA".toByteArray(Charsets.UTF_8) +
+            byteArrayOf(0x00, 0x11, 0x22, 0x33) +
+            "Hi".toByteArray(Charsets.UTF_16LE) +
+            byteArrayOf(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+
+        // parseHexBytes & parseOffsetInput
+        assertArrayEquals(byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte()), BinaryIntelEngine.parseHexBytes("0xDE AD_be-ef"))
+        assertEquals(0x10, BinaryIntelEngine.parseOffsetInput("0x10", 64))
+        assertEquals(16, BinaryIntelEngine.parseOffsetInput("16", 64))
+        assertEquals(0x0A, BinaryIntelEngine.parseOffsetInput("0Ah", 64))
+        assertEquals(null, BinaryIntelEngine.parseOffsetInput("999", 64))
+
+        // Hex Find & Find Next with wrap-around
+        val firstHex = BinaryIntelEngine.findHexPattern(sample, "11 22 33", startOffset = 0)
+        assertEquals(1, firstHex)
+        val secondHex = BinaryIntelEngine.findHexPattern(sample, "11 22 33", startOffset = firstHex + 1)
+        assertEquals(9, secondHex)
+        val wrappedHex = BinaryIntelEngine.findHexPattern(sample, "11 22 33", startOffset = secondHex + 1, wrapAround = true)
+        assertEquals(1, wrappedHex)
+
+        // Text search UTF-8 (case-insensitive) & UTF-16LE
+        val (u8Off, u8Len) = BinaryIntelEngine.findTextPattern(sample, "keya", TextSearchEncoding.UTF8)
+        assertEquals(4, u8Off)
+        assertEquals(4, u8Len)
+        val (u16Off, u16Len) = BinaryIntelEngine.findTextPattern(sample, "hi", TextSearchEncoding.UTF16LE)
+        assertEquals(12, u16Off)
+        assertEquals(4, u16Len)
+
+        // Replace All Hex (reject mismatch safely, allow same-length, allow resize)
+        assertTrue(BinaryIntelEngine.replaceAllHex(sample, "11 22", "AA", allowResize = false) is PatchResult.Error)
+        val replaced = BinaryIntelEngine.replaceAllHex(sample, "11 22 33", "AA BB CC", allowResize = false)
+        assertTrue(replaced is PatchResult.Success)
+        val replacedBytes = (replaced as PatchResult.Success).updatedBytes
+        assertEquals(sample.size, replacedBytes.size)
+        assertEquals(0xAA.toByte(), replacedBytes[1])
+        assertEquals(0xAA.toByte(), replacedBytes[9])
+
+        // Multi-byte overwrite, insert, fill & delete
+        val overwritten = (BinaryIntelEngine.patchBytes(sample, 0, byteArrayOf(0xCA.toByte(), 0xFE.toByte()), insertMode = false) as PatchResult.Success).updatedBytes
+        assertEquals(0xCA.toByte(), overwritten[0])
+        assertEquals(0xFE.toByte(), overwritten[1])
+        assertEquals(sample.size, overwritten.size)
+
+        val inserted = (BinaryIntelEngine.patchBytes(sample, 0, byteArrayOf(0x99.toByte(), 0x88.toByte()), insertMode = true) as PatchResult.Success).updatedBytes
+        assertEquals(sample.size + 2, inserted.size)
+        assertEquals(0x99.toByte(), inserted[0])
+
+        val deleted = (BinaryIntelEngine.deleteBytes(inserted, 0, 2) as PatchResult.Success).updatedBytes
+        assertArrayEquals(sample, deleted)
+
+        val filled = (BinaryIntelEngine.fillRange(sample, 0, 4, 0x90, insertMode = false) as PatchResult.Success).updatedBytes
+        assertEquals(0x90.toByte(), filled[3])
+
+        // Editable Data Inspector round-trip (LE & BE)
+        val int64Enc = BinaryIntelEngine.encodeInspectorValue("1234567890123", InspectorValueType.INT64, littleEndian = true)
+        assertNotNull(int64Enc)
+        val withI64 = (BinaryIntelEngine.patchBytes(sample, sample.size - 8, int64Enc!!, insertMode = false) as PatchResult.Success).updatedBytes
+        assertEquals(1234567890123L, BinaryIntelEngine.inspectDataAtOffset(withI64, sample.size - 8, littleEndian = true).int64)
+
+        val u32Be = BinaryIntelEngine.encodeInspectorValue("4000000000", InspectorValueType.UINT32, littleEndian = false)
+        assertNotNull(u32Be)
+        val withU32 = (BinaryIntelEngine.patchBytes(sample, sample.size - 8, u32Be!!, insertMode = false) as PatchResult.Success).updatedBytes
+        val snapU32 = BinaryIntelEngine.inspectDataAtOffset(withU32, sample.size - 8, littleEndian = false)
+        assertEquals(4000000000L, snapU32.int32!!.toLong() and 0xFFFFFFFFL)
+    }
+
     // 5. DEX/Smali compile, string rewrite, disassemble & re-assemble
     @Test
     fun audit_dex_smali_roundtrip_and_string_rewrite() {
@@ -328,6 +401,65 @@ class KeyForgeAuditTest {
             blocked = true
         }
         assertTrue("Path traversal must be blocked", blocked)
+    }
+
+    // 8. MT-Pro style tools: Global Search, Clone, ABI stats, APK Diff & ARSC JSON round-trip
+    @Test
+    fun audit_apk_pro_tools_search_clone_abi_diff_and_arsc_json() {
+        val baseApk = createMinimalTestApk(tempDir.newFile("pro_base.apk"))
+
+        // Clone manifest
+        val initialSummary = ApkProToolsEngine.readManifestSummary(baseApk)
+        assertEquals("com.test.audit", initialSummary.packageName)
+
+        val cloneOverrides = ApkProToolsEngine.applyApkClone(
+            apkFile = baseApk,
+            newPackageName = "com.test.audit.clone",
+            newVersionName = "2.1.0",
+            newVersionCode = 42
+        )
+        assertTrue(cloneOverrides.containsKey("AndroidManifest.xml"))
+        val clonedSummary = ApkProToolsEngine.readManifestSummary(baseApk, cloneOverrides)
+        assertEquals("com.test.audit.clone", clonedSummary.packageName)
+        assertEquals("2.1.0", clonedSummary.versionName)
+        assertEquals(42, clonedSummary.versionCode)
+
+        // Global search finds package name inside cloned AXML
+        val hits = ApkProToolsEngine.searchInsideApk(baseApk, cloneOverrides, emptySet(), "audit.clone")
+        assertTrue("Global search should match cloned package", hits.any { it.entryPath == "AndroidManifest.xml" })
+
+        // ABI optimizer counts native libs from overrides
+        val abiOverrides = cloneOverrides + mapOf(
+            "lib/arm64-v8a/libnative.so" to ByteArray(1024),
+            "lib/armeabi-v7a/libnative.so" to ByteArray(512)
+        )
+        val abis = ApkProToolsEngine.listNativeAbis(baseApk, abiOverrides)
+        assertEquals(2, abis.size)
+        assertEquals("arm64-v8a", abis[0].abiName)
+        assertEquals(1024L, abis[0].totalBytes)
+
+        // APK Diff detects changed manifest + added .so entries + deleted classes.dex
+        val diff = ApkProToolsEngine.compareApks(
+            baseApk = baseApk,
+            baseName = "base.apk",
+            targetApk = baseApk,
+            targetName = "modified.apk",
+            targetOverrides = abiOverrides,
+            targetDeleted = setOf("classes.dex")
+        )
+        assertEquals(2, diff.addedCount)
+        assertEquals(1, diff.changedCount)
+        assertEquals(1, diff.removedCount)
+
+        // ARSC JSON export/import round-trip
+        val sampleStrings = listOf(
+            ArscStringEntry("com.test", "string", "app_name", "0x7F010001", "default", "Halo Dunia"),
+            ArscStringEntry("com.test", "string", "btn_ok", "0x7F010002", "en", "Confirm")
+        )
+        val json = ApkProToolsEngine.exportArscStringsJson(sampleStrings)
+        val imported = ApkProToolsEngine.importArscStringsJson(json)
+        assertEquals("Halo Dunia", imported["0x7F010001" to "default"])
+        assertEquals("Confirm", imported["0x7F010002" to "en"])
     }
 
     private fun createMinimalTestApk(target: File): File {

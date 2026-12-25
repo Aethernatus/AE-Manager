@@ -190,6 +190,10 @@ fun KeyForgeStudioRoot(repository: KeyForgeRepository) {
                                     signVm.setApkFromRebuiltFile(rebuiltFile, name)
                                     currentTab = StudioDestination.SIGN
                                 },
+                                onQuickBuildAndSign = { rebuiltFile, name ->
+                                    signVm.quickSignWithAutoKey(rebuiltFile, name)
+                                    currentTab = StudioDestination.SIGN
+                                },
                                 onShowMessage = showMessage
                             )
                             StudioDestination.SIGN -> SignScreen(

@@ -24,13 +24,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FindInPage
+import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Memory
@@ -84,6 +89,7 @@ import java.io.File
 fun EditorScreen(
     viewModel: EditorViewModel,
     onForwardToSign: (File, String) -> Unit,
+    onQuickBuildAndSign: (File, String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -93,11 +99,15 @@ fun EditorScreen(
 
     var forceBinaryOnNextPick by remember { mutableStateOf(false) }
     var showAddEntryDialog by remember { mutableStateOf(false) }
+    var showGlobalSearchDialog by remember { mutableStateOf(false) }
     var pendingNewEntryPath by remember { mutableStateOf("assets/custom.txt") }
     var pendingNewEntryUri by remember { mutableStateOf<Uri?>(null) }
 
     val openApkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.openApk(context, uri)
+    }
+    val compareApkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.compareWorkspaceWithUri(context, uri)
     }
     val openStandaloneLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.openStandaloneFile(context, uri, forceBinaryMode = forceBinaryOnNextPick)
@@ -277,6 +287,47 @@ fun EditorScreen(
                 }
             }
 
+            // MT-Pro Style Developer Tools Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(cs.surface)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = false,
+                    onClick = { showGlobalSearchDialog = true },
+                    label = { Text("Cari Isi") },
+                    leadingIcon = { Icon(Icons.Outlined.FindInPage, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("pro_global_search_chip")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { viewModel.openCloneDialog() },
+                    label = { Text("Clone APK") },
+                    leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("pro_clone_apk_chip")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { viewModel.openAbiOptimizerDialog() },
+                    label = { Text("Optimasi ABI") },
+                    leadingIcon = { Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("pro_abi_optimizer_chip")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        compareApkLauncher.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*"))
+                    },
+                    label = { Text("Bandingkan") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("pro_diff_apk_chip")
+                )
+            }
+
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = viewModel::updateSearch,
@@ -286,7 +337,7 @@ fun EditorScreen(
                 colors = studioTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
                     .testTag("apk_explorer_search")
             )
 
@@ -339,27 +390,68 @@ fun EditorScreen(
 
             Surface(color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { openStandaloneLauncher.launch(arrayOf("*/*")) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("File Mandiri")
-                    }
-                    Button(
                         onClick = { viewModel.rebuildApkAndForward(onForwardToSign) },
                         enabled = !state.isBusy,
-                        modifier = Modifier.weight(1.3f).testTag("rebuild_and_sign_button")
+                        modifier = Modifier.weight(1f).testTag("rebuild_and_sign_button")
                     ) {
-                        Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Rebuild & Sign")
+                        Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Custom Sign", maxLines = 1)
+                    }
+                    Button(
+                        onClick = { viewModel.rebuildApkAndForward(onQuickBuildAndSign) },
+                        enabled = !state.isBusy,
+                        modifier = Modifier.weight(1.3f).testTag("quick_build_sign_button")
+                    ) {
+                        Icon(Icons.Outlined.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Quick Build & Sign", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
+        }
+
+        // Pro Tool Dialogs
+        if (showGlobalSearchDialog) {
+            GlobalApkSearchDialog(
+                isSearching = state.isGlobalSearching,
+                hits = state.globalSearchHits,
+                onSearch = { q -> viewModel.runGlobalSearch(q) },
+                onOpenHit = { hit ->
+                    showGlobalSearchDialog = false
+                    viewModel.clearGlobalSearch()
+                    viewModel.openApkEntryByPath(hit.entryPath)
+                },
+                onDismiss = {
+                    showGlobalSearchDialog = false
+                    viewModel.clearGlobalSearch()
+                }
+            )
+        }
+        state.cloneManifestSummary?.let { summary ->
+            ApkCloneDialog(
+                summary = summary,
+                onApplyClone = { pkg, name, vn, vc -> viewModel.applyApkClone(pkg, name, vn, vc) },
+                onDismiss = { viewModel.dismissCloneDialog() }
+            )
+        }
+        state.abiStatsList?.let { stats ->
+            AbiOptimizerDialog(
+                abis = stats,
+                onApplyCleanup = { toRemove, stripMeta -> viewModel.applyAbiCleanup(toRemove, stripMeta) },
+                onDismiss = { viewModel.dismissAbiOptimizerDialog() }
+            )
+        }
+        state.diffReport?.let { report ->
+            ApkDiffDialog(
+                report = report,
+                onDismiss = { viewModel.dismissDiffReport() }
+            )
         }
     } else {
         // Quick Open Studio Home (APK mode + Standalone Tools!)
