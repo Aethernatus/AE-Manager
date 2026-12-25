@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">KeyForge Studio</string>
+    <string name="nav_editor">Editor</string>
+    <string name="nav_sign">Sign</string>
+    <string name="nav_keystore">Keystore</string>
+    <string name="nav_verify">Verify</string>
+    <string name="nav_history">History</string>
+    <string name="studio_tagline">APK &amp; Binary Studio</string>
+    <string name="content_desc_hero_banner">Ilustrasi studio KeyForge</string>
+    <string name="content_desc_copy">Salin ke papan klip</string>
+    <string name="content_desc_delete">Hapus</string>
+    <string name="content_desc_share">Bagikan</string>
+    <string name="content_desc_save">Simpan</string>
+    <string name="content_desc_back">Kembali</string>
+</resources>

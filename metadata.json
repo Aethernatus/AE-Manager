@@ -1,0 +1,6 @@
+{
+  "name": "KeyForge Studio",
+  "description": "Studio penandatangan APK (V1–V4, JKS/PKCS12), pembuat keystore, verifikasi signature, dan editor APK/file mandiri lengkap (AXML, ARSC, Smart Bin/Hex/ELF, Code & DEX/Smali).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
