@@ -24,10 +24,10 @@ on:
         type: boolean
         default: true
       bump_and_commit_version:
-        description: "Otomatis perbarui & commit version.properties"
+        description: "Otomatis perbarui & commit version.properties (default false agar tidak konflik push)"
         required: false
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
@@ -44,7 +44,7 @@ jobs:
       BUILD_TYPE: ${{ github.event.inputs.build_type || 'debug' }}
       RUN_TESTS: ${{ github.event.inputs.run_tests || 'true' }}
       PUBLISH_RELEASE: ${{ github.event.inputs.publish_release || 'true' }}
-      COMMIT_VERSION: ${{ github.event.inputs.bump_and_commit_version || 'true' }}
+      COMMIT_VERSION: ${{ github.event.inputs.bump_and_commit_version || 'false' }}
 
     steps:
       - name: Checkout repository (full history for changelog)
@@ -110,24 +110,50 @@ jobs:
         if: env.RUN_TESTS == 'true'
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
+      - name: Compute build version
+        id: calc_version
+        run: |
+          BASE_VC=$(grep '^versionCode=' version.properties | cut -d'=' -f2 | tr -d '\r ')
+          VMAJ=$(grep '^versionMajor=' version.properties | cut -d'=' -f2 | tr -d '\r ')
+          VMIN=$(grep '^versionMinor=' version.properties | cut -d'=' -f2 | tr -d '\r ')
+          BASE_VPAT=$(grep '^versionPatch=' version.properties | cut -d'=' -f2 | tr -d '\r ')
+          NEW_VC=$((BASE_VC + GITHUB_RUN_NUMBER))
+          NEW_VPAT=$((BASE_VPAT + GITHUB_RUN_NUMBER))
+          echo "CI_VERSION_CODE=${NEW_VC}" >> "$GITHUB_ENV"
+          echo "CI_VERSION_MAJOR=${VMAJ}" >> "$GITHUB_ENV"
+          echo "CI_VERSION_MINOR=${VMIN}" >> "$GITHUB_ENV"
+          echo "CI_VERSION_PATCH=${NEW_VPAT}" >> "$GITHUB_ENV"
+
       - name: Build APK (${{ github.event.inputs.build_type || 'debug' }})
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ "$BUILD_TYPE" = "release" ]; then
-            ./gradlew :app:assembleRelease --no-daemon
+          if [ "$COMMIT_VERSION" = "true" ]; then
+            VERSION_ARGS="-PwriteVersionProps=true"
           else
-            ./gradlew :app:assembleDebug --no-daemon
+            VERSION_ARGS="-PoverrideVersionCode=${CI_VERSION_CODE} -PoverrideVersionPatch=${CI_VERSION_PATCH}"
+          fi
+          if [ "$BUILD_TYPE" = "release" ]; then
+            ./gradlew :app:assembleRelease ${VERSION_ARGS} --no-daemon
+          else
+            ./gradlew :app:assembleDebug ${VERSION_ARGS} --no-daemon
           fi
 
       - name: Read updated version & prepare APK filename + SHA-256
         id: version
         run: |
-          VC=$(grep '^versionCode=' version.properties | cut -d'=' -f2 | tr -d '\r')
-          VMAJ=$(grep '^versionMajor=' version.properties | cut -d'=' -f2 | tr -d '\r')
-          VMIN=$(grep '^versionMinor=' version.properties | cut -d'=' -f2 | tr -d '\r')
-          VPAT=$(grep '^versionPatch=' version.properties | cut -d'=' -f2 | tr -d '\r')
+          if [ "$COMMIT_VERSION" = "true" ]; then
+            VC=$(grep '^versionCode=' version.properties | cut -d'=' -f2 | tr -d '\r ')
+            VMAJ=$(grep '^versionMajor=' version.properties | cut -d'=' -f2 | tr -d '\r ')
+            VMIN=$(grep '^versionMinor=' version.properties | cut -d'=' -f2 | tr -d '\r ')
+            VPAT=$(grep '^versionPatch=' version.properties | cut -d'=' -f2 | tr -d '\r ')
+          else
+            VC="${CI_VERSION_CODE}"
+            VMAJ="${CI_VERSION_MAJOR}"
+            VMIN="${CI_VERSION_MINOR}"
+            VPAT="${CI_VERSION_PATCH}"
+          fi
           VERSION_NAME="${VMAJ}.${VMIN}.${VPAT}"
 
           RAW_APK=$(ls app/build/outputs/apk/${BUILD_TYPE}/*.apk | head -n 1)
@@ -214,8 +240,9 @@ jobs:
           name: KeyForge Studio v${{ steps.version.outputs.version_name }} (build ${{ steps.version.outputs.version_code }})
           body_path: CHANGELOG_RELEASE.md
           files: ${{ steps.version.outputs.apk_path }}
-          prerelease: ${{ env.BUILD_TYPE == 'debug' }}
-          make_latest: ${{ env.BUILD_TYPE == 'release' && 'true' || 'false' }}
+          draft: false
+          prerelease: false
+          make_latest: 'true'
 
       - name: Clean up temporary files
         if: always()

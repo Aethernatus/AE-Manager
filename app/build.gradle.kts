@@ -1,6 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.util.Properties
 
 val versionPropsFile = rootProject.file("version.properties")
@@ -15,8 +14,12 @@ val versionProps = Properties().apply {
   }
 }
 
+val overrideVersionCode = providers.gradleProperty("overrideVersionCode").orNull?.toIntOrNull()
+val overrideVersionPatch = providers.gradleProperty("overrideVersionPatch").orNull?.toIntOrNull()
+val shouldWriteVersionProps = providers.gradleProperty("writeVersionProps").orNull?.toBooleanStrictOrNull() == true
+
 val requestedTasks = gradle.startParameter.taskNames
-val shouldAutoBump = requestedTasks.any { task ->
+val isBuildTask = requestedTasks.any { task ->
   val lower = task.lowercase()
   (lower.contains("assemble") || lower.contains("bundle")) && !lower.contains("unittest") && !lower.contains("androidtest")
 }
@@ -26,18 +29,21 @@ val versionMajor = versionProps.getProperty("versionMajor", "1").toIntOrNull() ?
 val versionMinor = versionProps.getProperty("versionMinor", "0").toIntOrNull() ?: 0
 val currentVersionPatch = versionProps.getProperty("versionPatch", "0").toIntOrNull() ?: 0
 
-val effectiveVersionCode = if (shouldAutoBump) currentVersionCode + 1 else currentVersionCode
-val effectiveVersionPatch = if (shouldAutoBump) currentVersionPatch + 1 else currentVersionPatch
+val shouldBumpFile = shouldWriteVersionProps && isBuildTask && overrideVersionCode == null
+val effectiveVersionCode = overrideVersionCode ?: if (shouldBumpFile) currentVersionCode + 1 else currentVersionCode
+val effectiveVersionPatch = overrideVersionPatch ?: if (shouldBumpFile) currentVersionPatch + 1 else currentVersionPatch
 val effectiveVersionName = "$versionMajor.$versionMinor.$effectiveVersionPatch"
 
-if (shouldAutoBump && versionPropsFile.parentFile?.exists() == true) {
-  versionProps.setProperty("versionCode", effectiveVersionCode.toString())
-  versionProps.setProperty("versionMajor", versionMajor.toString())
-  versionProps.setProperty("versionMinor", versionMinor.toString())
-  versionProps.setProperty("versionPatch", effectiveVersionPatch.toString())
-  FileOutputStream(versionPropsFile).use {
-    versionProps.store(it, "Auto-incremented build versioning for KeyForge Studio")
-  }
+if (shouldBumpFile && versionPropsFile.parentFile?.exists() == true) {
+  versionPropsFile.writeText(
+    """
+    #Base build versioning for KeyForge Studio
+    versionCode=$effectiveVersionCode
+    versionMajor=$versionMajor
+    versionMinor=$versionMinor
+    versionPatch=$effectiveVersionPatch
+    """.trimIndent() + "\n"
+  )
 }
 
 plugins {
