@@ -52,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.KeyForgeRepository
 import com.example.ui.screens.KeystoreScreen
@@ -59,6 +60,7 @@ import com.example.ui.screens.SignScreen
 import com.example.ui.screens.editor.EditorScreen
 import com.example.ui.screens.files.FileManagerScreen
 import com.example.ui.screens.more.MoreHubScreen
+import com.example.ui.screens.more.MoreSubScreen
 import com.example.ui.state.EditorViewModel
 import com.example.ui.state.FileManagerViewModel
 import com.example.ui.state.HistoryViewModel
@@ -149,6 +151,8 @@ fun KeyForgeStudioRoot(
     var pendingSplitBundle by remember { mutableStateOf<File?>(null) }
     var pendingDiffFile by remember { mutableStateOf<File?>(null) }
     var pendingOpenVerify by remember { mutableStateOf(false) }
+    var pendingMoreSubScreen by remember { mutableStateOf<MoreSubScreen?>(null) }
+    val fileUiState by fileVm.uiState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -256,6 +260,10 @@ fun KeyForgeStudioRoot(
                                     pendingDiffFile = file
                                     currentTab = StudioDestination.MORE
                                 },
+                                onOpenUtility = { sub ->
+                                    pendingMoreSubScreen = sub
+                                    currentTab = StudioDestination.MORE
+                                },
                                 onShowMessage = showMessage
                             )
                             StudioDestination.EDITOR -> EditorScreen(
@@ -290,6 +298,25 @@ fun KeyForgeStudioRoot(
                                 onConsumePendingDiff = { pendingDiffFile = null },
                                 openVerifyDirectly = pendingOpenVerify,
                                 onConsumeOpenVerify = { pendingOpenVerify = false },
+                                pendingSubScreen = pendingMoreSubScreen,
+                                onConsumePendingSubScreen = { pendingMoreSubScreen = null },
+                                recycleBinEnabled = fileUiState.recycleBinEnabled,
+                                quickSignPrefs = repository.quickSignPrefs,
+                                activeLeftDir = (fileUiState.left.location as? com.example.ui.state.PaneLocation.LocalDir)?.let { File(it.path) } ?: context.filesDir,
+                                activeRightDir = (fileUiState.right.location as? com.example.ui.state.PaneLocation.LocalDir)?.let { File(it.path) } ?: context.filesDir,
+                                onOpenRemoteProfile = { profile ->
+                                    fileVm.openRemoteProfile(profile)
+                                    currentTab = StudioDestination.FILES
+                                },
+                                onBookmarksChanged = { fileVm.reloadPreferences() },
+                                onOpenApkInEditor = { file ->
+                                    editorVm.openLocalApkFile(file, file.name)
+                                    currentTab = StudioDestination.EDITOR
+                                },
+                                onJumpToFolder = { dir ->
+                                    fileVm.openFolderDirectly(dir.absolutePath)
+                                    currentTab = StudioDestination.FILES
+                                },
                                 onSendMergedApkToSign = { file, name ->
                                     signVm.setApkFromRebuiltFile(file, name)
                                     currentTab = StudioDestination.SIGN

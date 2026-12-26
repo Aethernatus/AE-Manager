@@ -419,6 +419,32 @@ object DexSmaliEngine {
         return found.toList()
     }
 
+    /**
+     * Merges 2 or more DEX byte arrays into a single combined DEX file using dexlib2.
+     * Duplicate class descriptors keep their first occurrence (standard classpath precedence).
+     */
+    fun mergeDexFiles(dexBytesList: List<ByteArray>): ByteArray {
+        require(dexBytesList.size >= 2) { "Pilih minimal 2 file DEX untuk digabungkan." }
+        val seenDescriptors = HashSet<String>()
+        val mergedClasses = ArrayList<ClassDef>()
+        var targetOpcodes = Opcodes.getDefault()
+
+        dexBytesList.forEachIndexed { idx, bytes ->
+            val dex = loadDex(bytes)
+            if (idx == 0) {
+                targetOpcodes = dex.opcodes
+            }
+            for (cls in dex.classes) {
+                if (seenDescriptors.add(cls.type)) {
+                    mergedClasses.add(cls)
+                }
+            }
+        }
+
+        val mergedDex = ImmutableDexFile(targetOpcodes, mergedClasses)
+        return writeDexToBytes(mergedDex, targetOpcodes)
+    }
+
     private fun loadDex(dexBytes: ByteArray): DexBackedDexFile {
         return DexBackedDexFile.fromInputStream(
             Opcodes.getDefault(),

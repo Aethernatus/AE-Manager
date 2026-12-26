@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_keyforge_fg"
+        android:drawable="@drawable/ic_ae_manager_fg_1798288114462"
         android:gravity="center" />
 </layer-list>

@@ -41,10 +41,19 @@ googleServices = "4.5.0"
 credentials = "1.5.0"
 googleid = "1.1.1"
 apksig = "8.11.1"
-bouncycastle = "1.80"
+bouncycastle = "1.85"
 arsclib = "1.4.0"
 smali = "3.0.10"
 shizuku = "13.1.5"
+zip4j = "2.12.0"
+commonsCompress = "1.28.0"
+tukaaniXz = "1.13"
+commonsNet = "3.13.0"
+jsch = "2.28.10"
+smbj = "0.15.0"
+slf4jNop = "2.0.17"
+junrar = "8.1.2"
+exifinterface = "1.4.2"
 
 
 [libraries]
@@ -108,6 +117,15 @@ smali-baksmali = { group = "com.android.tools.smali", name = "smali-baksmali", v
 smali-assembler = { group = "com.android.tools.smali", name = "smali", version.ref = "smali" }
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
+zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "tukaaniXz" }
+commons-net = { group = "commons-net", name = "commons-net", version.ref = "commonsNet" }
+jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
+smbj = { group = "com.hierynomus", name = "smbj", version.ref = "smbj" }
+slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4jNop" }
+junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
+androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 
 
 [plugins]

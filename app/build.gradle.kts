@@ -125,7 +125,12 @@ android {
         "META-INF/INDEX.LIST",
         "META-INF/DEPENDENCIES",
         "META-INF/LICENSE.md",
-        "META-INF/NOTICE.md"
+        "META-INF/NOTICE.md",
+        "META-INF/LICENSE.txt",
+        "META-INF/NOTICE.txt",
+        "META-INF/ASL2.0",
+        "META-INF/versions/9/module-info.class",
+        "META-INF/proguard/**"
       )
     }
   }
@@ -188,7 +193,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
 
@@ -202,6 +207,15 @@ dependencies {
   implementation(libs.smali.assembler)
   implementation(libs.shizuku.api)
   implementation(libs.shizuku.provider)
+  implementation(libs.zip4j)
+  implementation(libs.commons.compress)
+  implementation(libs.tukaani.xz)
+  implementation(libs.commons.net)
+  implementation(libs.jsch)
+  implementation(libs.smbj)
+  implementation(libs.slf4j.nop)
+  implementation(libs.junrar)
+  implementation(libs.androidx.exifinterface)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

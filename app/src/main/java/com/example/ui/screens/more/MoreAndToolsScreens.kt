@@ -27,15 +27,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.CallMerge
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SettingsBrightness
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
@@ -91,11 +96,29 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStudioColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.example.core.crypto.QuickSignPreferences
+import com.example.core.network.RemoteProfile
+import com.example.core.tools.EncodingFormat
+import com.example.core.tools.TextEncodingEngine
 import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class MoreSubScreen {
     HUB,
+    CONNECTIONS,
+    LAN_SCANNER,
+    HTTP_SERVER,
+    FTP_SERVER,
+    SSH_TERMINAL,
+    STORAGE_CLEANER,
+    FOLDER_SYNC,
+    VAULT,
+    BOOKMARK_BACKUP,
+    APP_MANAGER,
+    RECURSIVE_SEARCH,
+    DISK_USAGE,
+    DUPLICATES,
+    RECYCLE_BIN,
     VERIFY,
     HISTORY,
     SPLIT_APK,
@@ -114,10 +137,21 @@ fun MoreHubScreen(
     onConsumePendingDiff: () -> Unit,
     openVerifyDirectly: Boolean = false,
     onConsumeOpenVerify: () -> Unit = {},
+    pendingSubScreen: MoreSubScreen? = null,
+    onConsumePendingSubScreen: () -> Unit = {},
+    recycleBinEnabled: Boolean = true,
+    quickSignPrefs: QuickSignPreferences? = null,
+    activeLeftDir: File = File("/storage/emulated/0"),
+    activeRightDir: File = File("/storage/emulated/0"),
+    onOpenRemoteProfile: (RemoteProfile) -> Unit = {},
+    onBookmarksChanged: () -> Unit = {},
+    onOpenApkInEditor: (File) -> Unit = {},
+    onJumpToFolder: (File) -> Unit = {},
     onSendMergedApkToSign: (File, String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     var activeSub by rememberSaveable { mutableStateOf(MoreSubScreen.HUB) }
+    var activeSshProfile by remember { mutableStateOf<RemoteProfile?>(null) }
 
     LaunchedEffect(pendingSplitBundle) {
         if (pendingSplitBundle != null) {
@@ -135,6 +169,12 @@ fun MoreHubScreen(
             onConsumeOpenVerify()
         }
     }
+    LaunchedEffect(pendingSubScreen) {
+        if (pendingSubScreen != null) {
+            activeSub = pendingSubScreen
+            onConsumePendingSubScreen()
+        }
+    }
 
     if (activeSub != MoreSubScreen.HUB) {
         BackHandler { activeSub = MoreSubScreen.HUB }
@@ -143,8 +183,22 @@ fun MoreHubScreen(
     val studio = LocalStudioColors.current
     val cs = MaterialTheme.colorScheme
 
+    val context = LocalContext.current
+    val resolvedPrefs = remember(quickSignPrefs, context) { quickSignPrefs ?: QuickSignPreferences(context) }
+    val selfHandledHeader = activeSub in setOf(
+        MoreSubScreen.CONNECTIONS,
+        MoreSubScreen.LAN_SCANNER,
+        MoreSubScreen.HTTP_SERVER,
+        MoreSubScreen.FTP_SERVER,
+        MoreSubScreen.SSH_TERMINAL,
+        MoreSubScreen.STORAGE_CLEANER,
+        MoreSubScreen.FOLDER_SYNC,
+        MoreSubScreen.VAULT,
+        MoreSubScreen.BOOKMARK_BACKUP
+    )
+
     Column(modifier = Modifier.fillMaxSize().background(cs.background)) {
-        if (activeSub != MoreSubScreen.HUB) {
+        if (activeSub != MoreSubScreen.HUB && !selfHandledHeader) {
             Surface(color = studio.toolbar, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
@@ -155,11 +209,16 @@ fun MoreHubScreen(
                     }
                     Text(
                         text = when (activeSub) {
+                            MoreSubScreen.APP_MANAGER -> "App Manager (Backup APK/APKS)"
+                            MoreSubScreen.RECURSIVE_SEARCH -> "Pencarian Rekursif & Isi Teks"
+                            MoreSubScreen.DISK_USAGE -> "Analisis Ruang Penyimpanan"
+                            MoreSubScreen.DUPLICATES -> "Pencari File Duplikat"
+                            MoreSubScreen.RECYCLE_BIN -> "Recycle Bin (Sampah)"
                             MoreSubScreen.VERIFY -> "Verifikasi Signature APK"
                             MoreSubScreen.HISTORY -> "Riwayat Build & Operasi"
                             MoreSubScreen.SPLIT_APK -> "Split APK / APKS / XAPK Tools"
-                            MoreSubScreen.TEXT_TOOLS -> "Text Diff, Hash & Formatter"
-                            MoreSubScreen.HUB -> "Lainnya"
+                            MoreSubScreen.TEXT_TOOLS -> "Text Diff, Hash, Encode & Formatter"
+                            else -> "Lainnya"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         color = cs.onSurface,
@@ -176,6 +235,83 @@ fun MoreHubScreen(
                 themeMode = themeMode,
                 onChangeThemeMode = onChangeThemeMode,
                 onOpen = { activeSub = it }
+            )
+            MoreSubScreen.CONNECTIONS -> ConnectionsScreen(
+                onBack = { activeSub = MoreSubScreen.HUB },
+                onOpenRemoteProfile = onOpenRemoteProfile,
+                onOpenSshProfile = { prof ->
+                    activeSshProfile = prof
+                    activeSub = MoreSubScreen.SSH_TERMINAL
+                },
+                onMessage = onShowMessage
+            )
+            MoreSubScreen.LAN_SCANNER -> LanScannerScreen(
+                onBack = { activeSub = MoreSubScreen.HUB },
+                onCreateFromHost = { host ->
+                    onShowMessage("Profil ${host.ip} disimpan ke Koneksi Jaringan.")
+                    activeSub = MoreSubScreen.CONNECTIONS
+                }
+            )
+            MoreSubScreen.HTTP_SERVER -> HttpServerScreen(
+                initialDirectory = activeLeftDir,
+                onBack = { activeSub = MoreSubScreen.HUB },
+                onMessage = onShowMessage
+            )
+            MoreSubScreen.FTP_SERVER -> FtpServerScreen(
+                initialDirectory = activeLeftDir,
+                onBack = { activeSub = MoreSubScreen.HUB },
+                onMessage = onShowMessage
+            )
+            MoreSubScreen.SSH_TERMINAL -> SshTerminalScreen(
+                initialProfile = activeSshProfile,
+                onBack = { activeSub = MoreSubScreen.HUB }
+            )
+            MoreSubScreen.STORAGE_CLEANER -> StorageCleanerScreen(
+                rootDirectory = activeLeftDir,
+                onBack = { activeSub = MoreSubScreen.HUB },
+                onMessage = onShowMessage
+            )
+            MoreSubScreen.FOLDER_SYNC -> FolderSyncScreen(
+                initialLeft = activeLeftDir,
+                initialRight = activeRightDir,
+                onBack = { activeSub = MoreSubScreen.HUB },
+                onMessage = onShowMessage
+            )
+            MoreSubScreen.VAULT -> EncryptedVaultScreen(
+                defaultDirectory = activeLeftDir,
+                onBack = { activeSub = MoreSubScreen.HUB },
+                onMessage = onShowMessage
+            )
+            MoreSubScreen.BOOKMARK_BACKUP -> BookmarkBackupScreen(
+                prefs = resolvedPrefs,
+                defaultBackupDir = activeLeftDir,
+                onBookmarksChanged = onBookmarksChanged,
+                onBack = { activeSub = MoreSubScreen.HUB },
+                onMessage = onShowMessage
+            )
+            MoreSubScreen.APP_MANAGER -> AppManagerScreen(
+                onOpenApkInEditor = onOpenApkInEditor,
+                onSendApkToSign = onSendMergedApkToSign,
+                onShowMessage = onShowMessage
+            )
+            MoreSubScreen.RECURSIVE_SEARCH -> RecursiveSearchScreen(
+                onJumpToFolder = onJumpToFolder,
+                onOpenInDiff = { file ->
+                    activeSub = MoreSubScreen.TEXT_TOOLS
+                    onShowMessage("Buka tab Hash/Diff untuk: ${file.name}")
+                },
+                onShowMessage = onShowMessage
+            )
+            MoreSubScreen.DISK_USAGE -> DiskUsageScreen(
+                onJumpToFolder = onJumpToFolder,
+                onShowMessage = onShowMessage
+            )
+            MoreSubScreen.DUPLICATES -> DuplicateFinderScreen(
+                recycleBinEnabled = recycleBinEnabled,
+                onShowMessage = onShowMessage
+            )
+            MoreSubScreen.RECYCLE_BIN -> RecycleBinScreen(
+                onShowMessage = onShowMessage
             )
             MoreSubScreen.VERIFY -> VerifyScreen(
                 viewModel = verifyVm,
@@ -211,11 +347,143 @@ private fun MoreMenuList(
         Surface(color = studio.toolbar, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Text("Lainnya & Utilitas", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
-                Text("Alat tambahan tanpa root & pengaturan tampilan netral", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text("Jaringan mandiri, pembersih, brankas AES, arsip, APK & alat teks", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
         }
         HorizontalDivider(color = studio.border)
 
+        Text(
+            "KONEKSI JARINGAN & SERVER LOKAL",
+            style = MaterialTheme.typography.labelSmall,
+            color = cs.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+        MoreRow(
+            icon = Icons.Outlined.FolderOpen,
+            title = "Koneksi Jaringan (FTP/SFTP/SMB/WebDAV)",
+            subtitle = "Kelola profil server mandiri — password terenkripsi Keystore",
+            testTag = "more_connections",
+            onClick = { onOpen(MoreSubScreen.CONNECTIONS) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.Search,
+            title = "Pemindai Jaringan LAN",
+            subtitle = "Cari PC/NAS di Wi-Fi lokal (FTP, SSH/SFTP, SMB, HTTP)",
+            testTag = "more_lan_scanner",
+            onClick = { onOpen(MoreSubScreen.LAN_SCANNER) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.DataObject,
+            title = "Server Transfer Wi-Fi (HTTP)",
+            subtitle = "Unggah/unduh dari browser dengan proteksi PIN opsional",
+            testTag = "more_http_server",
+            onClick = { onOpen(MoreSubScreen.HTTP_SERVER) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.DataObject,
+            title = "Server FTP LAN (PASV)",
+            subtitle = "Hubungkan FileZilla / Windows Explorer / Total Commander",
+            testTag = "more_ftp_server",
+            onClick = { onOpen(MoreSubScreen.FTP_SERVER) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.DataObject,
+            title = "Terminal SSH",
+            subtitle = "Jalankan perintah shell jarak jauh memakai profil SFTP",
+            testTag = "more_ssh_terminal",
+            onClick = { onOpen(MoreSubScreen.SSH_TERMINAL) }
+        )
+        HorizontalDivider(color = studio.border)
+
+        Text(
+            "PEMBERSIH, SINKRONISASI & KEAMANAN",
+            style = MaterialTheme.typography.labelSmall,
+            color = cs.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+        MoreRow(
+            icon = Icons.Outlined.PieChart,
+            title = "Dasbor Kategori & Pembersih",
+            subtitle = "Statistik media, hapus folder kosong & file sementara",
+            testTag = "more_storage_cleaner",
+            onClick = { onOpen(MoreSubScreen.STORAGE_CLEANER) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.AutoMirrored.Outlined.CompareArrows,
+            title = "Banding & Sinkronisasi Folder",
+            subtitle = "Bandingkan 2 folder secara rekursif & salin perbedaan",
+            testTag = "more_folder_sync",
+            onClick = { onOpen(MoreSubScreen.FOLDER_SYNC) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.Fingerprint,
+            title = "Brankas Terenkripsi (AES-256-GCM)",
+            subtitle = "Simpan file pribadi dengan Android Keystore atau PIN",
+            testTag = "more_vault",
+            onClick = { onOpen(MoreSubScreen.VAULT) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.History,
+            title = "Bookmark & Backup Pengaturan (JSON)",
+            subtitle = "Kelola bookmark, asosiasi Open With & ekspor/impor",
+            testTag = "more_bookmark_backup",
+            onClick = { onOpen(MoreSubScreen.BOOKMARK_BACKUP) }
+        )
+        HorizontalDivider(color = studio.border)
+
+        Text(
+            "ALAT POWER & APK",
+            style = MaterialTheme.typography.labelSmall,
+            color = cs.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+        MoreRow(
+            icon = Icons.Outlined.Android,
+            title = "App Manager (Backup APK/APKS)",
+            subtitle = "Daftar app terinstal & backup APK tunggal atau split bundle",
+            testTag = "more_app_manager",
+            onClick = { onOpen(MoreSubScreen.APP_MANAGER) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.Search,
+            title = "Pencarian Rekursif & Isi Teks",
+            subtitle = "Cari nama, ekstensi, Regex & baris teks di dalam folder",
+            testTag = "more_recursive_search",
+            onClick = { onOpen(MoreSubScreen.RECURSIVE_SEARCH) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.PieChart,
+            title = "Analisis Ruang Penyimpanan",
+            subtitle = "Peta ukuran folder & daftar 25 file terbesar",
+            testTag = "more_disk_usage",
+            onClick = { onOpen(MoreSubScreen.DISK_USAGE) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.FilterNone,
+            title = "Pencari File Duplikat",
+            subtitle = "Deteksi 2 tahap (ukuran → SHA-256) & bersihkan aman",
+            testTag = "more_duplicates",
+            onClick = { onOpen(MoreSubScreen.DUPLICATES) }
+        )
+        HorizontalDivider(color = studio.border)
+        MoreRow(
+            icon = Icons.Outlined.DeleteOutline,
+            title = "Recycle Bin (Sampah)",
+            subtitle = "Pulihkan atau kosongkan file yang dihapus sementara",
+            testTag = "more_recycle_bin",
+            onClick = { onOpen(MoreSubScreen.RECYCLE_BIN) }
+        )
+        HorizontalDivider(color = studio.border)
         MoreRow(
             icon = Icons.Outlined.CallMerge,
             title = "Split APK / APKS / XAPK Tools",
@@ -504,6 +772,15 @@ fun TextUtilityScreen(
     var fmtMessage by remember { mutableStateOf<String?>(null) }
     var fmtValid by remember { mutableStateOf(true) }
 
+    // Verify checksum paste state
+    var verifyPaste by remember { mutableStateOf("") }
+
+    // Encode/Decode state
+    var encInput by remember { mutableStateOf("") }
+    var encOutput by remember { mutableStateOf("") }
+    var encFormat by remember { mutableStateOf(EncodingFormat.BASE64) }
+    var encError by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(initialFile) {
         if (initialFile != null && initialFile.exists()) {
             hashTargetName = initialFile.name
@@ -569,6 +846,12 @@ fun TextUtilityScreen(
                 onClick = { activeTab = "format" },
                 leadingIcon = { Icon(Icons.Outlined.DataObject, null, modifier = Modifier.size(16.dp)) },
                 label = { Text("Format") },
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = activeTab == "encode",
+                onClick = { activeTab = "encode" },
+                label = { Text("Encode") },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -696,6 +979,104 @@ fun TextUtilityScreen(
                         HashCopyRow("SHA-1", h.sha1) { clipboard.setText(AnnotatedString(h.sha1)); onShowMessage("SHA-1 disalin") }
                         HashCopyRow("SHA-256", h.sha256) { clipboard.setText(AnnotatedString(h.sha256)); onShowMessage("SHA-256 disalin") }
                     }
+                    OutlinedTextField(
+                        value = verifyPaste,
+                        onValueChange = { verifyPaste = it },
+                        label = { Text("Verifikasi Checksum (tempel hash diharapkan)") },
+                        singleLine = true,
+                        colors = studioTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth().testTag("hash_verify_input")
+                    )
+                    if (verifyPaste.isNotBlank()) {
+                        val check = TextEncodingEngine.verifyChecksum(
+                            verifyPaste,
+                            mapOf(
+                                "CRC32" to h.crc32,
+                                "MD5" to h.md5,
+                                "SHA-1" to h.sha1,
+                                "SHA-256" to h.sha256
+                            )
+                        )
+                        Text(
+                            text = if (check.isMatch) "COCOK (${check.matchedAlgorithm})"
+                            else "TIDAK COCOK dengan CRC32 / MD5 / SHA-1 / SHA-256",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (check.isMatch) studio.verified else cs.error
+                        )
+                    }
+                }
+            }
+
+            "encode" -> Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EncodingFormat.entries.take(3).forEach { fmt ->
+                        FilterChip(
+                            selected = encFormat == fmt,
+                            onClick = { encFormat = fmt; encError = null },
+                            label = { Text(fmt.label, maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EncodingFormat.entries.drop(3).forEach { fmt ->
+                        FilterChip(
+                            selected = encFormat == fmt,
+                            onClick = { encFormat = fmt; encError = null },
+                            label = { Text(fmt.label, maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = encInput,
+                    onValueChange = { encInput = it },
+                    label = { Text("Teks Input") },
+                    minLines = 4,
+                    maxLines = 8,
+                    colors = studioTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth().testTag("encode_input")
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            encError = null
+                            encOutput = TextEncodingEngine.encode(encInput, encFormat)
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) { Text("Encode") }
+                    OutlinedButton(
+                        onClick = {
+                            TextEncodingEngine.decode(encInput, encFormat)
+                                .onSuccess { encOutput = it; encError = null }
+                                .onFailure { encError = "Gagal decode: ${it.message}" }
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) { Text("Decode") }
+                }
+                encError?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
+                OutlinedTextField(
+                    value = encOutput,
+                    onValueChange = { encOutput = it },
+                    label = { Text("Hasil") },
+                    minLines = 4,
+                    maxLines = 8,
+                    colors = studioTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(encOutput))
+                        onShowMessage("Hasil disalin")
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Salin Hasil")
                 }
             }
 

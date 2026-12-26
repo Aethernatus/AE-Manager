@@ -2,6 +2,6 @@
 <paths>
     <cache-path name="shared_outputs" path="outputs/" />
     <cache-path name="shared_cache" path="." />
-    <files-path name="shared_exports" path="exports/" />
+    <files-path name="shared_exports" path="." />
     <external-path name="external_storage" path="." />
 </paths>

@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,24 +42,41 @@ import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SettingsBrightness
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.SyncAlt
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VerticalSplit
+import androidx.compose.material.icons.outlined.ViewList
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -98,12 +119,22 @@ import com.example.R
 import com.example.core.installer.ApkInstallerEngine
 import com.example.core.privileged.StorageAccessMode
 import com.example.core.privileged.StoragePermissionHelper
+import com.example.core.tools.ArchiveProEngine
+import com.example.core.tools.ExternalForceType
 import com.example.core.tools.FileManagerEngine
 import com.example.core.tools.FileSortMode
+import com.example.core.tools.InternalOpenHandler
 import com.example.core.tools.ManagedFileEntry
 import com.example.core.tools.ManagedFileKind
+import com.example.core.tools.MediaCategory
+import com.example.core.tools.MediaMetadataAndExifEngine
+import com.example.core.tools.OpenWithEngine
+import com.example.core.tools.TransferQueueManager
+import com.example.core.tools.TransferStatus
+import com.example.core.tools.VaultAndBackupEngine
 import com.example.core.tools.formatCompactBytes
 import com.example.core.tools.formatCompactDate
+import com.example.ui.screens.more.MoreSubScreen
 import com.example.ui.components.SafFileHelper
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.state.FileManagerViewModel
@@ -127,6 +158,7 @@ fun FileManagerScreen(
     onSendToVerify: (File, String) -> Unit,
     onSendToSplitMerger: (File) -> Unit,
     onSendToDiff: (File) -> Unit,
+    onOpenUtility: (MoreSubScreen) -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -156,6 +188,27 @@ fun FileManagerScreen(
     var encryptTarget by remember { mutableStateOf<ManagedFileEntry?>(null) }
     var decryptTarget by remember { mutableStateOf<ManagedFileEntry?>(null) }
     var chmodTarget by remember { mutableStateOf<ManagedFileEntry?>(null) }
+    var imageViewerFile by remember { mutableStateOf<File?>(null) }
+    var fontViewerFile by remember { mutableStateOf<File?>(null) }
+    var pdfViewerFile by remember { mutableStateOf<File?>(null) }
+    var sqliteViewerFile by remember { mutableStateOf<File?>(null) }
+    var shellScriptFile by remember { mutableStateOf<File?>(null) }
+    var batchRenameFiles by remember { mutableStateOf<List<File>?>(null) }
+    var mergeDexList by remember { mutableStateOf<List<ManagedFileEntry>?>(null) }
+    var passwordExtractTarget by remember { mutableStateOf<Pair<ManagedFileEntry, Boolean>?>(null) }
+    var openWithTarget by remember { mutableStateOf<Pair<ManagedFileEntry, File>?>(null) }
+    var audioVideoFile by remember { mutableStateOf<File?>(null) }
+    var exifTargetFile by remember { mutableStateOf<File?>(null) }
+    var showPatternSelectDialog by remember { mutableStateOf(false) }
+    var timestampTarget by remember { mutableStateOf<ManagedFileEntry?>(null) }
+    var showCommandPalette by remember { mutableStateOf(false) }
+    var showTransferQueue by remember { mutableStateOf(false) }
+    var symlinkTarget by remember { mutableStateOf<ManagedFileEntry?>(null) }
+    var showRemountDialog by remember { mutableStateOf(false) }
+    var quickPreviewEntry by remember { mutableStateOf<ManagedFileEntry?>(null) }
+    val transferJobs by TransferQueueManager.jobs.collectAsStateWithLifecycle()
+    val lastRenameUndo by TransferQueueManager.lastRenameUndo.collectAsStateWithLifecycle()
+    val activeTransferCount = transferJobs.count { it.status == TransferStatus.RUNNING || it.status == TransferStatus.QUEUED }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
@@ -229,6 +282,37 @@ fun FileManagerScreen(
         if (selected.isNotEmpty() && selected.any { it.key == entry.key }) selected else listOf(entry)
     }
 
+    val dispatchInternalHandler: (ManagedFileEntry, File, InternalOpenHandler) -> Unit = { entry, file, handler ->
+        when (handler) {
+            InternalOpenHandler.TEXT_EDITOR -> onOpenFileInEditor(file, entry.name, false)
+            InternalOpenHandler.HEX_VIEWER -> onOpenFileInEditor(file, entry.name, true)
+            InternalOpenHandler.IMAGE_VIEWER -> imageViewerFile = file
+            InternalOpenHandler.AUDIO_VIDEO -> audioVideoFile = file
+            InternalOpenHandler.FONT_VIEWER -> fontViewerFile = file
+            InternalOpenHandler.PDF_VIEWER -> pdfViewerFile = file
+            InternalOpenHandler.SQLITE_VIEWER -> sqliteViewerFile = file
+            InternalOpenHandler.SHELL_SCRIPT -> shellScriptFile = file
+            InternalOpenHandler.ARCHIVE_BROWSER -> {
+                if (ArchiveProEngine.isExtendedArchive(entry.name)) {
+                    viewModel.navigateTo(state.activeSide, PaneLocation.ArchiveDir(file.absolutePath, ""))
+                } else {
+                    quickArchiveEntry = entry
+                }
+            }
+            InternalOpenHandler.APK_INSPECTOR -> {
+                if (entry.kind == ManagedFileKind.APK) onOpenApkInEditor(file, entry.name)
+                else viewModel.installPackageEntry(entry)
+            }
+            InternalOpenHandler.EXIF_METADATA -> exifTargetFile = file
+        }
+    }
+
+    val openWithResolvedEntry: (ManagedFileEntry) -> Unit = { entry ->
+        viewModel.resolveEntryToLocalFile(entry) { file ->
+            openWithTarget = entry to file
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -249,33 +333,27 @@ fun FileManagerScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                     Text(
-                        text = "Dual-Pane, Arsip, Shizuku & Root",
+                        text = "AE Manager Power Suite",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
-                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 10.dp))
+                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 8.dp))
                     Text(
-                        text = "IZIN & MODE AKSES",
+                        text = "1. MODE AKSES & IZIN",
                         style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant,
+                        color = cs.primary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                     DrawerRow(
                         icon = Icons.Outlined.FolderOpen,
                         label = "Akses Semua File: ${if (state.hasAllFilesAccess) "Aktif" else "Aktifkan"}",
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            requestAllFilesAccess()
-                        }
+                        onClick = { scope.launch { drawerState.close() }; requestAllFilesAccess() }
                     )
                     DrawerRow(
                         icon = Icons.Outlined.Android,
                         label = "Izin Install APK: ${if (state.canInstallPackages) "Aktif" else "Aktifkan"}",
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            requestInstallPermission()
-                        }
+                        onClick = { scope.launch { drawerState.close() }; requestInstallPermission() }
                     )
                     DrawerRow(
                         icon = Icons.Outlined.Memory,
@@ -299,11 +377,95 @@ fun FileManagerScreen(
                             viewModel.openWithAccessMode("/", StorageAccessMode.ROOT)
                         }
                     )
-                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 10.dp))
+                    DrawerRow(
+                        icon = Icons.Outlined.DeleteOutline,
+                        label = "Recycle Bin: ${if (state.recycleBinEnabled) "Aktif" else "Mati"}",
+                        onClick = { viewModel.toggleRecycleBinEnabled() }
+                    )
+                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 8.dp))
                     Text(
-                        text = "LOKASI CEPAT & BOOKMARK",
+                        text = "2. KONEKSI JARINGAN & SERVER",
                         style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant,
+                        color = cs.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Cloud,
+                        label = "FTP / FTPS / SFTP / SMB / WebDAV",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.CONNECTIONS) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Radar,
+                        label = "Pemindai Jaringan LAN",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.LAN_SCANNER) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Wifi,
+                        label = "Server Transfer Wi-Fi (HTTP)",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.HTTP_SERVER) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.SyncAlt,
+                        label = "Server FTP LAN (PASV)",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.FTP_SERVER) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Terminal,
+                        label = "Terminal SSH",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.SSH_TERMINAL) }
+                    )
+                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 8.dp))
+                    Text(
+                        text = "3. ALAT POWER & KEBERSIHAN",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.CleaningServices,
+                        label = "Dasbor & Pembersih Disk",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.STORAGE_CLEANER) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.CompareArrows,
+                        label = "Banding & Sinkronisasi Folder",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.FOLDER_SYNC) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Lock,
+                        label = "Brankas Terenkripsi (AES)",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.VAULT) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Android,
+                        label = "App Manager (Backup APK/APKS)",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.APP_MANAGER) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Search,
+                        label = "Pencarian Rekursif & Isi Teks",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.RECURSIVE_SEARCH) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.PieChart,
+                        label = "Analisis Ruang Disk",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.DISK_USAGE) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.FilterNone,
+                        label = "Cari File Duplikat",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.DUPLICATES) }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.DeleteOutline,
+                        label = "Recycle Bin (Sampah)",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.RECYCLE_BIN) }
+                    )
+                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 8.dp))
+                    Text(
+                        text = "4. PENYIMPANAN & BOOKMARK",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.primary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                     state.bookmarks.forEach { (label, path) ->
@@ -316,36 +478,55 @@ fun FileManagerScreen(
                             }
                         )
                     }
-                    DrawerRow(
-                        icon = Icons.Outlined.Lock,
-                        label = "Root (/)",
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            viewModel.openWithAccessMode("/", StorageAccessMode.ROOT)
+                    if (state.recentFolders.isNotEmpty()) {
+                        Text(
+                            text = "TERAKHIR DIBUKA",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                        state.recentFolders.take(5).forEach { rPath ->
+                            DrawerRow(
+                                icon = Icons.Outlined.History,
+                                label = File(rPath).name.ifBlank { rPath },
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    viewModel.openSmartPath(state.activeSide, rPath)
+                                }
+                            )
                         }
-                    )
+                    }
                     DrawerRow(
                         icon = Icons.Outlined.FolderOpen,
                         label = "Buka Folder Perangkat (SAF)",
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            safFolderLauncher.launch(null)
-                        }
+                        onClick = { scope.launch { drawerState.close() }; safFolderLauncher.launch(null) }
                     )
                     DrawerRow(
                         icon = Icons.Outlined.Add,
                         label = "Impor File ke Panel Aktif",
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            importFileLauncher.launch(arrayOf("*/*"))
-                        }
+                        onClick = { scope.launch { drawerState.close() }; importFileLauncher.launch(arrayOf("*/*")) }
                     )
-                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 10.dp))
+                    HorizontalDivider(color = studio.border, modifier = Modifier.padding(vertical = 8.dp))
                     Text(
-                        text = "TAMPILAN (NON-NEON)",
+                        text = "5. TAMPILAN & BACKUP",
                         style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant,
+                        color = cs.primary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    DrawerRow(
+                        icon = if (state.showHiddenFiles) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                        label = if (state.showHiddenFiles) "Sembunyikan File Dotfile" else "Tampilkan File Tersembunyi",
+                        onClick = { viewModel.toggleShowHiddenFiles() }
+                    )
+                    DrawerRow(
+                        icon = if (state.viewMode == "GRID") Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                        label = if (state.viewMode == "GRID") "Tampilan Daftar (List)" else "Tampilan Grid",
+                        onClick = { viewModel.toggleViewMode() }
+                    )
+                    DrawerRow(
+                        icon = Icons.Outlined.Bookmark,
+                        label = "Kelola Bookmark & Backup JSON",
+                        onClick = { scope.launch { drawerState.close() }; onOpenUtility(MoreSubScreen.BOOKMARK_BACKUP) }
                     )
                     AppThemeMode.entries.forEach { mode ->
                         val icon = when (mode) {
@@ -368,6 +549,7 @@ fun FileManagerScreen(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize().background(studio.paneInactive)) {
             val isTablet = maxWidth >= 600.dp
+            val isWidePreview = maxWidth >= 840.dp
             val showDualPane = isTablet || state.dualPaneEnabledOnPhone
             val activePane = state.activePane
 
@@ -409,6 +591,36 @@ fun FileManagerScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        IconButton(
+                            onClick = { showCommandPalette = true },
+                            modifier = Modifier.testTag("fm_command_palette_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Terminal,
+                                contentDescription = "Command Palette",
+                                tint = cs.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { showTransferQueue = true },
+                            modifier = Modifier.testTag("fm_transfer_queue_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SyncAlt,
+                                contentDescription = "Antrian Transfer ($activeTransferCount aktif)",
+                                tint = if (activeTransferCount > 0) cs.primary else cs.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.toggleViewMode() },
+                            modifier = Modifier.testTag("fm_toggle_view_mode")
+                        ) {
+                            Icon(
+                                imageVector = if (state.viewMode == "GRID") Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                                contentDescription = "Ubah tampilan List/Grid",
+                                tint = cs.onSurfaceVariant
+                            )
+                        }
                         if (!isTablet) {
                             IconButton(
                                 onClick = { viewModel.toggleDualPaneOnPhone() },
@@ -442,6 +654,45 @@ fun FileManagerScreen(
                                     onClick = { showOverflowMenu = false; showSearchBar = !showSearchBar }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Command Palette") },
+                                    leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
+                                    onClick = { showOverflowMenu = false; showCommandPalette = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (state.showHiddenFiles) "Sembunyikan Dotfile" else "Tampilkan File Tersembunyi") },
+                                    onClick = { showOverflowMenu = false; viewModel.toggleShowHiddenFiles() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Pilih Berdasarkan Pola (*.*)") },
+                                    onClick = { showOverflowMenu = false; showPatternSelectDialog = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Balikkan Pilihan (Invert)") },
+                                    onClick = { showOverflowMenu = false; viewModel.invertSelection(state.activeSide) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Pilih Semua") },
+                                    onClick = { showOverflowMenu = false; viewModel.selectAll(state.activeSide) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Toggle .nomedia (Sembunyikan Galeri)") },
+                                    onClick = { showOverflowMenu = false; viewModel.toggleNoMedia() }
+                                )
+                                if (lastRenameUndo != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Undo Multi-Rename Terakhir") },
+                                        onClick = { showOverflowMenu = false; viewModel.undoLastBatchRename() }
+                                    )
+                                }
+                                if (activePane.location is PaneLocation.PrivilegedDir &&
+                                    (activePane.location as PaneLocation.PrivilegedDir).mode == StorageAccessMode.ROOT
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Remount Partisi R/W (Root)") },
+                                        onClick = { showOverflowMenu = false; showRemountDialog = true }
+                                    )
+                                }
+                                DropdownMenuItem(
                                     text = { Text("Impor File") },
                                     leadingIcon = { Icon(Icons.Outlined.Add, null) },
                                     onClick = { showOverflowMenu = false; importFileLauncher.launch(arrayOf("*/*")) }
@@ -450,10 +701,6 @@ fun FileManagerScreen(
                                     text = { Text("Buka Folder (SAF)") },
                                     leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) },
                                     onClick = { showOverflowMenu = false; safFolderLauncher.launch(null) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Pilih Semua") },
-                                    onClick = { showOverflowMenu = false; viewModel.selectAll(state.activeSide) }
                                 )
                                 FileSortMode.entries.forEach { mode ->
                                     DropdownMenuItem(
@@ -475,6 +722,72 @@ fun FileManagerScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Multi-Tab strip for active pane + Category filter chips
+                val activeTabs = if (state.activeSide == PaneSide.LEFT) state.leftTabs else state.rightTabs
+                val activeTabIdx = if (state.activeSide == PaneSide.LEFT) state.activeLeftTabIndex else state.activeRightTabIndex
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().background(studio.toolbar).padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    activeTabs.forEachIndexed { idx, tabLoc ->
+                        item(key = "tab_${state.activeSide}_$idx") {
+                            val selected = idx == activeTabIdx
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (selected) cs.primaryContainer else cs.surfaceContainer,
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .clickable { viewModel.switchTab(state.activeSide, idx) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = tabLoc.shortTitle().take(18),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    if (activeTabs.size > 1) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            Icons.Outlined.Close,
+                                            contentDescription = "Tutup tab",
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clickable { viewModel.closeTab(state.activeSide, idx) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "tab_add") {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = cs.surfaceContainer,
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clickable { viewModel.addTab(state.activeSide) }
+                                .testTag("fm_add_tab_button")
+                        ) {
+                            Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.Add, contentDescription = "Tab baru", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    items(MediaCategory.entries) { cat ->
+                        FilterChip(
+                            selected = state.activeCategoryFilter == cat,
+                            onClick = { viewModel.setCategoryFilter(cat) },
+                            label = { Text(cat.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        )
                     }
                 }
 
@@ -524,11 +837,47 @@ fun FileManagerScreen(
                 // Pane area (1 or 2 panes side-by-side)
                 val onTapEntry: (PaneSide, ManagedFileEntry) -> Unit = { side, entry ->
                     viewModel.setActiveSide(side)
+                    quickPreviewEntry = entry
+                    val ext = entry.name.substringAfterLast('.', "").lowercase()
+                    val savedAssoc = if (!entry.isDirectory) state.openWithAssociations[ext] else null
+                    val parsedAssoc = savedAssoc?.let { OpenWithEngine.parseAssociation(it) }
                     when {
                         entry.isDirectory -> viewModel.openEntryFolderOrArchive(side, entry)
+                        parsedAssoc != null -> {
+                            viewModel.resolveEntryToLocalFile(entry) { file ->
+                                if (parsedAssoc.first == "external") {
+                                    val ft = ExternalForceType.entries.firstOrNull { it.id == parsedAssoc.second } ?: ExternalForceType.AUTO
+                                    OpenWithEngine.openExternal(context, file, ft)
+                                        .onFailure { onShowMessage("Gagal membuka aplikasi eksternal: ${it.message}") }
+                                } else {
+                                    val handler = InternalOpenHandler.entries.firstOrNull { it.id == parsedAssoc.second } ?: InternalOpenHandler.TEXT_EDITOR
+                                    dispatchInternalHandler(entry, file, handler)
+                                }
+                            }
+                        }
                         entry.kind == ManagedFileKind.DEX -> dexOpenEntry = entry
                         entry.kind == ManagedFileKind.ENCRYPTED -> decryptTarget = entry
-                        FileManagerEngine.isArchiveFile(entry.name) && !entry.isInsideArchive -> quickArchiveEntry = entry
+                        (FileManagerEngine.isArchiveFile(entry.name) || ArchiveProEngine.isExtendedArchive(entry.name)) && !entry.isInsideArchive -> {
+                            quickArchiveEntry = entry
+                        }
+                        ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp") -> {
+                            viewModel.resolveEntryToLocalFile(entry) { imageViewerFile = it }
+                        }
+                        ext in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "mp4", "mkv", "mov", "webm", "avi", "3gp") -> {
+                            viewModel.resolveEntryToLocalFile(entry) { audioVideoFile = it }
+                        }
+                        ext in setOf("ttf", "otf") -> {
+                            viewModel.resolveEntryToLocalFile(entry) { fontViewerFile = it }
+                        }
+                        ext == "pdf" -> {
+                            viewModel.resolveEntryToLocalFile(entry) { pdfViewerFile = it }
+                        }
+                        ext in setOf("db", "sqlite", "sqlite3") -> {
+                            viewModel.resolveEntryToLocalFile(entry) { sqliteViewerFile = it }
+                        }
+                        ext == "sh" -> {
+                            viewModel.resolveEntryToLocalFile(entry) { shellScriptFile = it }
+                        }
                         else -> viewModel.resolveEntryToLocalFile(entry) { file ->
                             onOpenFileInEditor(file, entry.name, entry.kind == ManagedFileKind.SO_LIB || entry.kind == ManagedFileKind.BINARY)
                         }
@@ -536,8 +885,11 @@ fun FileManagerScreen(
                 }
                 val onLongPressEntry: (PaneSide, ManagedFileEntry) -> Unit = { side, entry ->
                     viewModel.setActiveSide(side)
+                    quickPreviewEntry = entry
                     contextEntry = entry
                 }
+                val isGridMode = state.viewMode == "GRID"
+                val showQuickPreview = isWidePreview && quickPreviewEntry != null
 
                 Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (!showDualPane) {
@@ -545,6 +897,7 @@ fun FileManagerScreen(
                             side = state.activeSide,
                             pane = activePane,
                             isActive = true,
+                            isGridMode = isGridMode,
                             onFocus = {},
                             onGoUp = { viewModel.goUp() },
                             onTap = onTapEntry,
@@ -557,6 +910,7 @@ fun FileManagerScreen(
                             side = PaneSide.LEFT,
                             pane = state.left,
                             isActive = state.activeSide == PaneSide.LEFT,
+                            isGridMode = isGridMode,
                             onFocus = { viewModel.setActiveSide(PaneSide.LEFT) },
                             onGoUp = { viewModel.setActiveSide(PaneSide.LEFT); viewModel.goUp() },
                             onTap = onTapEntry,
@@ -569,6 +923,7 @@ fun FileManagerScreen(
                             side = PaneSide.RIGHT,
                             pane = state.right,
                             isActive = state.activeSide == PaneSide.RIGHT,
+                            isGridMode = isGridMode,
                             onFocus = { viewModel.setActiveSide(PaneSide.RIGHT) },
                             onGoUp = { viewModel.setActiveSide(PaneSide.RIGHT); viewModel.goUp() },
                             onTap = onTapEntry,
@@ -576,6 +931,30 @@ fun FileManagerScreen(
                             onToggleCheck = viewModel::toggleSelect,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
+                    }
+                    if (showQuickPreview) {
+                        val pe = quickPreviewEntry!!
+                        VerticalDivider(thickness = 1.dp, color = studio.border)
+                        Column(
+                            modifier = Modifier
+                                .width(240.dp)
+                                .fillMaxHeight()
+                                .background(studio.toolbar)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Pratinjau Cepat", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                            HorizontalDivider(color = studio.border)
+                            Text(pe.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(if (pe.isDirectory) "Folder" else formatCompactBytes(pe.sizeBytes), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            Text(formatCompactDate(pe.lastModifiedMillis), style = MaterialTheme.typography.labelSmall, color = studio.textMuted)
+                            Text(pe.absolutePath, style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            if (!pe.isDirectory) {
+                                TextButton(onClick = { openWithResolvedEntry(pe) }) {
+                                    Text("Buka dengan…")
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -664,9 +1043,29 @@ fun FileManagerScreen(
                 })
             }
             if (entry.accessMode == StorageAccessMode.STANDARD) {
-                add(Triple("Lihat Isi", true) { viewModel.openEntryFolderOrArchive(state.activeSide, entry) })
-                add(Triple("Ekstrak di Sini", true) { viewModel.extractArchive(entry, toOppositePane = false) })
-                add(Triple("Ekstrak ke Panel Sebelah", true) { viewModel.extractArchive(entry, toOppositePane = true) })
+                val isSingle = ArchiveProEngine.isSingleCompressedFile(entry.name)
+                if (!isSingle) {
+                    add(Triple("Lihat Isi", true) { viewModel.openEntryFolderOrArchive(state.activeSide, entry) })
+                }
+                add(Triple("Ekstrak di Sini", true) {
+                    val arch = File(entry.absolutePath)
+                    if (ArchiveProEngine.isZipArchive(entry.name) && ArchiveProEngine.isPasswordProtectedZip(arch)) {
+                        passwordExtractTarget = entry to false
+                    } else {
+                        viewModel.extractArchive(entry, toOppositePane = false)
+                    }
+                })
+                add(Triple("Ekstrak ke Panel Sebelah", true) {
+                    val arch = File(entry.absolutePath)
+                    if (ArchiveProEngine.isZipArchive(entry.name) && ArchiveProEngine.isPasswordProtectedZip(arch)) {
+                        passwordExtractTarget = entry to true
+                    } else {
+                        viewModel.extractArchive(entry, toOppositePane = true)
+                    }
+                })
+                if (ArchiveProEngine.isZipArchive(entry.name)) {
+                    add(Triple("Uji Integritas Arsip (Test)", true) { viewModel.testArchiveIntegrity(entry) })
+                }
             }
             if (entry.kind == ManagedFileKind.APK) {
                 add(Triple("Buka di APK Editor", true) {
@@ -719,13 +1118,7 @@ fun FileManagerScreen(
                 }
             },
             onOpenWith = {
-                if (entry.kind == ManagedFileKind.DEX) {
-                    dexOpenEntry = entry
-                } else {
-                    viewModel.resolveEntryToLocalFile(entry) { file ->
-                        onOpenFileInEditor(file, entry.name, false)
-                    }
-                }
+                openWithResolvedEntry(entry)
             },
             onAddBookmark = { viewModel.addBookmark(entry) }
         )
@@ -734,6 +1127,11 @@ fun FileManagerScreen(
     // MT Manager Tools dialog (all real & working)
     toolsEntry?.let { entry ->
         val selected = activeEntriesOrSingle(entry)
+        val localFiles = selected.filter { !it.isInsideArchive && it.safDocumentUri == null && it.accessMode == StorageAccessMode.STANDARD }
+        val selectedDexCount = localFiles.count { !it.isDirectory && it.kind == ManagedFileKind.DEX }
+        val oppIsZip = state.oppositePane.location.let {
+            it is PaneLocation.ArchiveDir && ArchiveProEngine.isZipArchive(it.archivePath)
+        }
         MtOptionListDialog(
             title = "Tools",
             options = buildList {
@@ -742,6 +1140,49 @@ fun FileManagerScreen(
                 }
                 if (entry.accessMode == StorageAccessMode.ROOT) {
                     add(Triple("Ubah Izin (chmod)", true) { chmodTarget = entry })
+                    add(Triple("Buat Symlink (Root)", true) { symlinkTarget = entry })
+                }
+                add(Triple("Salin Jalur (Copy Path)", true) {
+                    clipboard.setText(AnnotatedString(entry.absolutePath))
+                    onShowMessage("Jalur disalin.")
+                })
+                if (entry.isDirectory && entry.accessMode == StorageAccessMode.STANDARD && !entry.isInsideArchive) {
+                    add(Triple("Hitung Ukuran Folder", true) { viewModel.calculateFolderSize(entry) })
+                }
+                if (!entry.isDirectory) {
+                    add(Triple("Buka dengan… (Internal/Eksternal)", true) { openWithResolvedEntry(entry) })
+                    add(Triple("Metadata & EXIF / Hapus GPS", true) {
+                        viewModel.resolveEntryToLocalFile(entry) { exifTargetFile = it }
+                    })
+                    add(Triple("Simpan ke Brankas (AES-256)", entry.accessMode == StorageAccessMode.STANDARD && !entry.isInsideArchive) {
+                        val src = File(entry.absolutePath)
+                        VaultAndBackupEngine.encryptIntoVault(context, src, null, false)
+                            .onSuccess { onShowMessage("${it.originalName} disimpan ke Brankas.") }
+                            .onFailure { onShowMessage("Gagal enkripsi: ${it.message}") }
+                    })
+                }
+                if (entry.accessMode == StorageAccessMode.STANDARD && !entry.isInsideArchive && entry.safDocumentUri == null) {
+                    add(Triple("Ubah Waktu File (Touch)", true) { timestampTarget = entry })
+                }
+                add(Triple("Multi-Rename Massal (${localFiles.size})", localFiles.isNotEmpty()) {
+                    batchRenameFiles = localFiles.map { File(it.absolutePath) }
+                })
+                if (lastRenameUndo != null) {
+                    add(Triple("Undo Multi-Rename Terakhir", true) { viewModel.undoLastBatchRename() })
+                }
+                if (selectedDexCount >= 2) {
+                    add(Triple("Merge DEX ($selectedDexCount file)", true) { mergeDexList = localFiles })
+                }
+                if (oppIsZip && localFiles.isNotEmpty()) {
+                    add(Triple("Tambahkan ke ZIP (panel seberang)", true) { viewModel.addFilesToOppositeZip(localFiles) })
+                }
+                if (ArchiveProEngine.isZipArchive(entry.name) && !entry.isInsideArchive) {
+                    add(Triple("Uji Integritas Arsip", true) { viewModel.testArchiveIntegrity(entry) })
+                }
+                if (entry.name.endsWith(".sh", ignoreCase = true) && !entry.isDirectory) {
+                    add(Triple("Jalankan Skrip Shell (.sh)", true) {
+                        viewModel.resolveEntryToLocalFile(entry) { shellScriptFile = it }
+                    })
                 }
                 add(Triple("Split file", !entry.isDirectory && entry.accessMode == StorageAccessMode.STANDARD) { splitTarget = entry })
                 add(Triple("Merge files (${selected.size})", selected.size >= 2 && entry.accessMode == StorageAccessMode.STANDARD) { mergeList = selected })
@@ -830,29 +1271,88 @@ fun FileManagerScreen(
         )
     }
     deleteConfirmList?.let { targets ->
+        val anyInsideZip = targets.any { it.isInsideArchive }
+        val willUseTrash = state.recycleBinEnabled && !anyInsideZip && targets.all { it.accessMode == StorageAccessMode.STANDARD }
         AlertDialog(
             onDismissRequest = { deleteConfirmList = null },
             containerColor = studio.dialogSurface,
-            title = { Text("Hapus ${targets.size} item?") },
-            text = { Text("Item yang dihapus tidak dapat dikembalikan.") },
-            dismissButton = { TextButton(onClick = { deleteConfirmList = null }) { Text("Batal") } },
+            title = { Text(if (willUseTrash) "Pindahkan ${targets.size} item ke Sampah?" else "Hapus permanen ${targets.size} item?") },
+            text = {
+                Text(
+                    if (willUseTrash) "Item dapat dipulihkan dari Lainnya → Recycle Bin."
+                    else "Item yang dihapus tidak dapat dikembalikan."
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmList = null }) { Text("Batal") }
+            },
             confirmButton = {
+                if (willUseTrash) {
+                    TextButton(onClick = {
+                        viewModel.deleteEntries(targets, forcePermanent = true)
+                        deleteConfirmList = null
+                    }) { Text("Permanen", color = cs.error) }
+                }
                 TextButton(onClick = {
-                    viewModel.deleteEntries(targets)
+                    viewModel.deleteEntries(targets, forcePermanent = false)
                     deleteConfirmList = null
-                }) { Text("Hapus", color = cs.error) }
+                }) { Text(if (willUseTrash) "Ke Sampah" else "Hapus", color = if (willUseTrash) cs.primary else cs.error) }
             }
         )
     }
     compressList?.let { targets ->
-        val defaultName = if (targets.size == 1) "${targets.first().name}.zip" else "archive.zip"
-        SimpleInputDialog(
-            title = "Compress ke ZIP",
-            label = "Nama arsip ZIP",
-            initialValue = defaultName,
-            confirmLabel = "Kompres",
-            onConfirm = { name -> viewModel.compressEntries(targets, name) },
+        val defaultBase = if (targets.size == 1) targets.first().name.substringBeforeLast('.') else "archive"
+        ArchiveCreateDialog(
+            defaultBaseName = defaultBase.ifBlank { "archive" },
+            sourceCount = targets.size,
+            onConfirm = { fileName, options ->
+                viewModel.createArchiveAdvanced(targets, fileName, options)
+            },
             onDismiss = { compressList = null }
+        )
+    }
+    mergeDexList?.let { targets ->
+        SimpleInputDialog(
+            title = "Merge DEX (${targets.size} file)",
+            label = "Nama output .dex",
+            initialValue = "classes_merged.dex",
+            confirmLabel = "Gabung",
+            onConfirm = { name -> viewModel.mergeDexEntries(targets, name) },
+            onDismiss = { mergeDexList = null }
+        )
+    }
+    batchRenameFiles?.let { files ->
+        BatchRenameDialog(
+            files = files,
+            onApply = viewModel::applyBatchRename,
+            onDismiss = { batchRenameFiles = null }
+        )
+    }
+    state.archivePasswordNeededFor?.let { entry ->
+        ArchivePasswordDialog(
+            archiveName = entry.name,
+            purposeLabel = "Buka",
+            onConfirm = { pwd -> viewModel.cacheAndOpenArchiveWithPassword(entry, pwd) },
+            onDismiss = viewModel::dismissArchivePasswordPrompt
+        )
+    }
+    passwordExtractTarget?.let { (entry, toOpposite) ->
+        ArchivePasswordDialog(
+            archiveName = entry.name,
+            purposeLabel = "Ekstrak",
+            onConfirm = { pwd -> viewModel.extractArchive(entry, toOppositePane = toOpposite, password = pwd) },
+            onDismiss = { passwordExtractTarget = null }
+        )
+    }
+    imageViewerFile?.let { f -> ImageViewerDialog(file = f, onDismiss = { imageViewerFile = null }) }
+    fontViewerFile?.let { f -> FontViewerDialog(file = f, onDismiss = { fontViewerFile = null }) }
+    pdfViewerFile?.let { f -> PdfViewerDialog(file = f, onDismiss = { pdfViewerFile = null }) }
+    sqliteViewerFile?.let { f -> SqliteViewerDialog(file = f, onDismiss = { sqliteViewerFile = null }) }
+    shellScriptFile?.let { f ->
+        ShellScriptDialog(
+            file = f,
+            onShowMessage = onShowMessage,
+            onDismiss = { shellScriptFile = null }
         )
     }
     splitTarget?.let { target ->
@@ -921,6 +1421,120 @@ fun FileManagerScreen(
             onDismiss = viewModel::dismissDexProperty
         )
     }
+    openWithTarget?.let { (entry, file) ->
+        val ext = OpenWithEngine.extensionKey(entry.name)
+        OpenWithDialog(
+            file = file,
+            currentDefaultAssociation = state.openWithAssociations[ext],
+            onDismiss = { openWithTarget = null },
+            onOpenInternal = { handler, remember ->
+                if (remember && ext.isNotEmpty()) {
+                    viewModel.setOpenWithAssociation(ext, OpenWithEngine.encodeInternalAssociation(handler))
+                }
+                openWithTarget = null
+                dispatchInternalHandler(entry, file, handler)
+            },
+            onOpenExternal = { forceType, remember ->
+                if (remember && ext.isNotEmpty()) {
+                    viewModel.setOpenWithAssociation(ext, OpenWithEngine.encodeExternalAssociation(forceType))
+                }
+                openWithTarget = null
+                OpenWithEngine.openExternal(context, file, forceType)
+                    .onFailure { onShowMessage("Tidak ada aplikasi eksternal cocok: ${it.message}") }
+            },
+            onShare = {
+                openWithTarget = null
+                OpenWithEngine.shareFile(context, file)
+                    .onFailure { onShowMessage("Gagal membagikan: ${it.message}") }
+            },
+            onClearDefault = {
+                if (ext.isNotEmpty()) viewModel.clearOpenWithAssociation(ext)
+            }
+        )
+    }
+    audioVideoFile?.let { f ->
+        AudioVideoPreviewDialog(file = f, onDismiss = { audioVideoFile = null })
+    }
+    exifTargetFile?.let { f ->
+        ExifMetadataDialog(
+            file = f,
+            onDismiss = { exifTargetFile = null },
+            onMessage = onShowMessage
+        )
+    }
+    if (showPatternSelectDialog) {
+        PatternSelectDialog(
+            onDismiss = { showPatternSelectDialog = false },
+            onSelect = { pattern ->
+                showPatternSelectDialog = false
+                viewModel.selectByPattern(state.activeSide, pattern)
+            }
+        )
+    }
+    timestampTarget?.let { target ->
+        SetTimestampDialog(
+            currentMillis = target.lastModifiedMillis,
+            onDismiss = { timestampTarget = null },
+            onApply = { millis ->
+                timestampTarget = null
+                viewModel.setEntryTimestamp(target, millis)
+            }
+        )
+    }
+    symlinkTarget?.let { target ->
+        SimpleInputDialog(
+            title = "Buat Symlink (Root)",
+            label = "Nama tautan baru menuju ${target.name}",
+            initialValue = "${target.name}_link",
+            confirmLabel = "Buat",
+            onDismiss = { symlinkTarget = null },
+            onConfirm = { linkName ->
+                symlinkTarget = null
+                viewModel.createRootSymlink(target.absolutePath, linkName)
+            }
+        )
+    }
+    if (showRemountDialog) {
+        SimpleInputDialog(
+            title = "Remount Partisi R/W (Root)",
+            label = "Mount point (mis. /system atau /vendor)",
+            initialValue = "/system",
+            confirmLabel = "Remount",
+            onDismiss = { showRemountDialog = false },
+            onConfirm = { mp ->
+                showRemountDialog = false
+                viewModel.remountPartitionRw(mp.trim())
+            }
+        )
+    }
+    if (showTransferQueue) {
+        TransferQueueDialog(onDismiss = { showTransferQueue = false })
+    }
+    if (showCommandPalette) {
+        CommandPaletteDialog(
+            actions = listOf(
+                CommandAction("hidden", if (state.showHiddenFiles) "Sembunyikan Dotfile" else "Tampilkan File Tersembunyi", "Tampilan", "Ubah visibilitas file berawalan titik") { viewModel.toggleShowHiddenFiles() },
+                CommandAction("grid", if (state.viewMode == "GRID") "Beralih ke Daftar" else "Beralih ke Grid", "Tampilan", "Ubah mode tata letak panel") { viewModel.toggleViewMode() },
+                CommandAction("pattern", "Pilih Berdasarkan Pola", "Seleksi", "Wildcard *.apk, *.zip, dll.") { showPatternSelectDialog = true },
+                CommandAction("invert", "Balikkan Pilihan", "Seleksi", "Invert file terpilih di panel aktif") { viewModel.invertSelection(state.activeSide) },
+                CommandAction("nomedia", "Toggle .nomedia", "Folder", "Sembunyikan/tampilkan folder di galeri") { viewModel.toggleNoMedia() },
+                CommandAction("queue", "Antrian Transfer & Log", "Transfer", "Pantau/batalkan transfer & lihat riwayat") { showTransferQueue = true },
+                CommandAction("connections", "Koneksi Jaringan", "Jaringan", "FTP/FTPS/SFTP/SMB/WebDAV") { onOpenUtility(MoreSubScreen.CONNECTIONS) },
+                CommandAction("lan", "Pemindai Jaringan LAN", "Jaringan", "Cari host SMB/FTP/SFTP di Wi-Fi") { onOpenUtility(MoreSubScreen.LAN_SCANNER) },
+                CommandAction("http", "Server Wi-Fi HTTP", "Server", "Transfer lewat browser + PIN") { onOpenUtility(MoreSubScreen.HTTP_SERVER) },
+                CommandAction("ftp", "Server FTP LAN", "Server", "Mode pasif (PASV) FileZilla") { onOpenUtility(MoreSubScreen.FTP_SERVER) },
+                CommandAction("ssh", "Terminal SSH", "Jaringan", "Eksekusi perintah jarak jauh") { onOpenUtility(MoreSubScreen.SSH_TERMINAL) },
+                CommandAction("cleaner", "Dasbor & Pembersih Disk", "Kebersihan", "Kategori, folder kosong & sampah") { onOpenUtility(MoreSubScreen.STORAGE_CLEANER) },
+                CommandAction("sync", "Banding & Sinkronisasi Folder", "Utilitas", "Bandingkan 2 folder secara rekursif") { onOpenUtility(MoreSubScreen.FOLDER_SYNC) },
+                CommandAction("vault", "Brankas Terenkripsi", "Keamanan", "AES-256-GCM Keystore / PIN") { onOpenUtility(MoreSubScreen.VAULT) },
+                CommandAction("backup", "Bookmark & Backup JSON", "Pengaturan", "Ekspor/impor tanpa password") { onOpenUtility(MoreSubScreen.BOOKMARK_BACKUP) },
+                CommandAction("apps", "App Manager", "APK", "Backup APK/APKS aplikasi terinstal") { onOpenUtility(MoreSubScreen.APP_MANAGER) },
+                CommandAction("search", "Pencarian Rekursif", "Utilitas", "Cari nama, ekstensi & isi teks") { onOpenUtility(MoreSubScreen.RECURSIVE_SEARCH) },
+                CommandAction("dupes", "Cari File Duplikat", "Kebersihan", "Deteksi ukuran + SHA-256") { onOpenUtility(MoreSubScreen.DUPLICATES) }
+            ),
+            onDismiss = { showCommandPalette = false }
+        )
+    }
 }
 
 @Composable
@@ -949,6 +1563,7 @@ private fun FilePaneList(
     side: PaneSide,
     pane: FilePaneState,
     isActive: Boolean,
+    isGridMode: Boolean = false,
     onFocus: () -> Unit,
     onGoUp: () -> Unit,
     onTap: (PaneSide, ManagedFileEntry) -> Unit,
@@ -973,6 +1588,77 @@ private fun FilePaneList(
                 .height(2.dp)
                 .background(if (isActive) cs.primary.copy(alpha = 0.7f) else Color.Transparent)
         )
+        if (isGridMode) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 96.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (pane.canGoUp) {
+                    item(key = "${side}_parent_grid") {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = cs.surfaceContainerLow,
+                            modifier = Modifier
+                                .heightIn(min = 84.dp)
+                                .clickable(onClick = onGoUp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                FlatFileIcon(ManagedFileKind.PARENT)
+                                Spacer(Modifier.height(4.dp))
+                                Text("..", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+                gridItems(pane.entries, key = { it.key }) { entry ->
+                    val checked = entry.key in pane.selectedKeys
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (checked) cs.primaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow,
+                        modifier = Modifier
+                            .heightIn(min = 88.dp)
+                            .combinedClickable(
+                                onClick = {
+                                    if (multiSelectMode) onToggleCheck(side, entry) else onTap(side, entry)
+                                },
+                                onLongClick = { onLongPress(side, entry) }
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            FlatFileIcon(entry.kind)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = entry.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!entry.isDirectory) {
+                                Text(
+                                    text = formatCompactBytes(entry.sizeBytes),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = studio.textMuted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(vertical = 2.dp)
@@ -1063,6 +1749,7 @@ private fun FilePaneList(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -118,6 +118,78 @@ class QuickSignPreferences(context: Context) {
         prefs.edit().putString(KEY_BOOKMARKS, encoded).apply()
     }
 
+    fun loadRecycleBinEnabled(defaultValue: Boolean = true): Boolean {
+        return prefs.getBoolean(KEY_RECYCLE_BIN, defaultValue)
+    }
+
+    fun saveRecycleBinEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_RECYCLE_BIN, enabled).apply()
+    }
+
+    fun loadShowHiddenFiles(defaultValue: Boolean = false): Boolean =
+        prefs.getBoolean(KEY_SHOW_HIDDEN, defaultValue)
+
+    fun saveShowHiddenFiles(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_HIDDEN, show).apply()
+    }
+
+    fun loadViewMode(defaultValue: String = "LIST"): String =
+        prefs.getString(KEY_VIEW_MODE, defaultValue) ?: defaultValue
+
+    fun saveViewMode(mode: String) {
+        prefs.edit().putString(KEY_VIEW_MODE, if (mode == "GRID") "GRID" else "LIST").apply()
+    }
+
+    fun loadRecentFolders(): List<String> {
+        val raw = prefs.getString(KEY_RECENT_FOLDERS, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(15).toList()
+    }
+
+    fun saveRecentFolders(paths: List<String>) {
+        prefs.edit().putString(KEY_RECENT_FOLDERS, paths.distinct().take(15).joinToString("\n")).apply()
+    }
+
+    fun pushRecentFolder(path: String) {
+        if (path.isBlank()) return
+        val updated = listOf(path) + loadRecentFolders().filterNot { it == path }
+        saveRecentFolders(updated.take(15))
+    }
+
+    fun loadOpenWithAssociations(): Map<String, String> {
+        val raw = prefs.getString(KEY_OPEN_WITH_ASSOC, "") ?: ""
+        if (raw.isBlank()) return emptyMap()
+        val map = linkedMapOf<String, String>()
+        raw.lineSequence().forEach { line ->
+            val sep = line.indexOf('\t')
+            if (sep > 0) {
+                map[line.substring(0, sep)] = line.substring(sep + 1)
+            }
+        }
+        return map
+    }
+
+    fun saveOpenWithAssociations(map: Map<String, String>) {
+        val encoded = map.entries.joinToString("\n") { (ext, target) ->
+            "${ext.lowercase().trim()}\t${target.trim()}"
+        }
+        prefs.edit().putString(KEY_OPEN_WITH_ASSOC, encoded).apply()
+    }
+
+    fun setOpenWithAssociation(ext: String, target: String) {
+        val cleanExt = ext.lowercase().trim()
+        if (cleanExt.isEmpty()) return
+        val map = loadOpenWithAssociations().toMutableMap()
+        map[cleanExt] = target
+        saveOpenWithAssociations(map)
+    }
+
+    fun removeOpenWithAssociation(ext: String) {
+        val map = loadOpenWithAssociations().toMutableMap()
+        map.remove(ext.lowercase().trim())
+        saveOpenWithAssociations(map)
+    }
+
     private fun getOrCreateMasterKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = ks.getKey(MASTER_KEY_ALIAS, null) as? SecretKey
@@ -171,6 +243,11 @@ class QuickSignPreferences(context: Context) {
         private const val KEY_THEME_MODE = "app_theme_mode"
         private const val KEY_DUAL_PANE = "dual_pane_enabled"
         private const val KEY_BOOKMARKS = "file_manager_bookmarks"
+        private const val KEY_RECYCLE_BIN = "recycle_bin_enabled"
+        private const val KEY_SHOW_HIDDEN = "show_hidden_files"
+        private const val KEY_VIEW_MODE = "file_view_mode"
+        private const val KEY_RECENT_FOLDERS = "recent_folders"
+        private const val KEY_OPEN_WITH_ASSOC = "open_with_associations"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val MASTER_KEY_ALIAS = "keyforge_quick_debug_master_aes"
 

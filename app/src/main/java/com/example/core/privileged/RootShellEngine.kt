@@ -225,4 +225,27 @@ object RootShellEngine {
         return if (res.isSuccess) FileOpResult.Success(Unit, "Disimpan kembali ke lokasi Root.")
         else FileOpResult.Error(res.stderr.ifBlank { "Gagal menyimpan kembali ke Root." })
     }
+
+    fun createSymlink(targetPath: String, linkPath: String): FileOpResult<Unit> {
+        val res = exec("ln -sfn ${escapeShellArg(targetPath)} ${escapeShellArg(linkPath)}")
+        return if (res.isSuccess) FileOpResult.Success(Unit, "Symlink dibuat: $linkPath → $targetPath")
+        else FileOpResult.Error(res.stderr.ifBlank { "Gagal membuat symlink." })
+    }
+
+    fun readLink(path: String): FileOpResult<String> {
+        val res = exec("readlink -f ${escapeShellArg(path)}")
+        return if (res.isSuccess && res.stdout.isNotBlank()) FileOpResult.Success(res.stdout.trim(), res.stdout.trim())
+        else FileOpResult.Error(res.stderr.ifBlank { "Bukan symlink atau gagal membaca tautan." })
+    }
+
+    fun remountRw(mountPoint: String): FileOpResult<Unit> {
+        val safeMount = escapeShellArg(mountPoint)
+        val res = exec("mount -o rw,remount $safeMount")
+        return if (res.isSuccess) {
+            FileOpResult.Success(Unit, "Partisi $mountPoint dipasang ulang sebagai Read/Write.")
+        } else {
+            val detail = res.stderr.ifBlank { res.stdout.ifBlank { "Gagal remount" } }
+            FileOpResult.Error("Gagal remount R/W ($mountPoint): $detail. Catatan: partisi sistem modern berformat EROFS / Dynamic Read-Only mungkin tidak bisa ditulis ulang tanpa modul khusus.")
+        }
+    }
 }

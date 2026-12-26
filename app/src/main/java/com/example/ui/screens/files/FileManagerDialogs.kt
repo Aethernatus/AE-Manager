@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.core.editor.DexPropertyInfo
+import com.example.core.tools.ArchiveProEngine
 import com.example.core.tools.FileManagerEngine
 import com.example.core.tools.ManagedFileEntry
 import com.example.core.tools.ManagedFileKind
@@ -86,8 +87,10 @@ fun MtTwoColumnMenuDialog(
 ) {
     val studio = LocalStudioColors.current
     val cs = MaterialTheme.colorScheme
-    val isArchive = FileManagerEngine.isArchiveFile(entry.name) && !entry.isDirectory
+    val isArchive = (FileManagerEngine.isArchiveFile(entry.name) || ArchiveProEngine.isExtendedArchive(entry.name)) && !entry.isDirectory
     val isApkOrSplit = entry.kind == ManagedFileKind.APK || entry.kind == ManagedFileKind.SPLIT_BUNDLE
+    val canDeleteInPlaceZip = entry.isInsideArchive && entry.archiveFilePath != null &&
+        ArchiveProEngine.isZipArchive(entry.archiveFilePath)
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -119,7 +122,7 @@ fun MtTwoColumnMenuDialog(
                 MenuPairRow(
                     leftIcon = Icons.Outlined.Delete,
                     leftLabel = "Delete",
-                    leftEnabled = !entry.isInsideArchive && entry.safDocumentUri == null,
+                    leftEnabled = (!entry.isInsideArchive || canDeleteInPlaceZip) && entry.safDocumentUri == null,
                     onLeft = { onDismiss(); onDelete() },
                     rightIcon = Icons.Outlined.DriveFileRenameOutline,
                     rightLabel = "Rename",

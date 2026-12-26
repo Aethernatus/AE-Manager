@@ -34,14 +34,30 @@ Semua editor dapat digunakan baik **di dalam workspace APK** maupun untuk membuk
 
 > **Catatan tentang file `.so` (C/C++/Rust):** Kompilasi ulang kode sumber C/C++/Rust menjadi `.so` tidak dilakukan langsung di perangkat Android karena keterbatasan toolchain NDK/LLVM dan aturan keamanan sistem. AE Manager mendukung inspeksi metadata ELF `.so` (ABI, 32/64-bit, `DT_NEEDED`), patch string/hex aman *in-place*, penggantian file `.so` hasil compile eksternal (PC/Termux/CI), serta *page alignment* 4KB/16KB otomatis.
 
+### Fitur Power-User & Produktivitas (ZArchiver, Total Commander, MT Manager, MiXplorer & kawan-kawan)
+- **Arsip Pro Lengkap:** Kompres/ekstrak **ZIP** (password **AES-256 / ZipCrypto**, **split volume MB**, edit isi langsung, uji integritas), **TAR / TAR.GZ / TAR.BZ2 / TAR.XZ / GZ / BZ2 / XZ**, **7z** (buat/lihat/ekstrak dengan password opsional via `SevenZFile`), serta **RAR v3/v4** (lihat/ekstrak via `junrar` dengan deteksi otomatis **RAR5** yang belum didukung pure-Java). Semua dilengkapi proteksi anti-Zip-Slip.
+- **Open With… Universal (ala Total Commander):** Buka file apa saja menggunakan viewer/editor internal (**Editor Teks, Hex Viewer, Penampil Gambar, Audio/Video, Font, PDF, SQLite, Eksekutor Skrip, Browser Arsip, Inspeksi APK, Metadata/EXIF**) atau aplikasi Android eksternal (`ACTION_VIEW` melalui `FileProvider`), lengkap dengan opsi **paksa tipe MIME** (`AUTO`/`TEXT`/`IMAGE`/`AUDIO`/`VIDEO`/`ANY`) dan **asosiasi default per ekstensi**.
+- **Navigasi Dual-Pane Modern:** Multi-Tab per panel, mode tampilan **List / Grid**, filter kategori cepat (*Semua, Gambar, Video, Audio, Dokumen, APK/Split, Arsip, Kode*), toggle file tersembunyi, **Quick Preview** di layar lebar (`>= 840dp`), **Command Palette**, menu drawer terkelompok, **Recent Folders**, **Bookmark Manager**, dan **Folder Size**.
+- **Seleksi, Utilitas & Otomasi:** **Multi-Rename Massal** (`[N]`/`[C]`/`[E]`, Regex, huruf, eksekusi 2-tahap + **Undo batch terakhir**), **Pattern Select** & **Invert Selection**, **Copy Path**, toggle **`.nomedia`**, **Set Timestamp**, **Encode/Decode** (`Base64`, `URL`, `Hex`, `ROT13`, `UUencode`), serta **Verifikasi Checksum tempel** (`MD5`/`SHA-1`/`SHA-256`/`SHA-512`).
+- **Kebersihan, Sinkronisasi & Keamanan:** **Storage Category Dashboard**, **Empty Folder Cleaner**, **Smart Junk Cleaner**, **Folder Compare & Sync** dua arah, **Encrypted Vault** (**AES-256-GCM** berbasis Android Keystore atau PIN PBKDF2), **Recycle Bin**, **Transfer Queue & Operation Log**, serta **Backup/Restore pengaturan JSON** bebas kata sandi.
+- **App Manager & Pencarian Rekursif:** Daftar aplikasi pengguna/sistem (`QUERY_ALL_PACKAGES`) dengan backup 1-ketuk (`.apk` / `.apks`), pencarian nama/ekstensi/Regex/isi teks rekursif, analisis ruang disk, dan pencari duplikat 2 tahap (*ukuran → SHA-256*).
+- **Viewer Bawaan & Eksekutor Skrip:** Viewer **Gambar** (pinch zoom/pan/putar), **Audio/Video** lokal, **EXIF Viewer & Stripper** (hapus GPS/EXIF), **Font** (`.ttf`/`.otf`), **PDF** (native `PdfRenderer`), **SQLite** (read-only + `SELECT`), **Merge DEX** (`classes*.dex`), dan **Konsol Skrip Shell (`.sh`)**.
+
+### Jaringan Mandiri, Server LAN & Terminal SSH
+- **Klien Jarak Jauh Mandiri (tanpa login cloud pihak ketiga):** Mendukung **FTP / FTPS**, **SFTP**, **SMB2/3**, dan **WebDAV** dengan kredensial terenkripsi **Android Keystore AES-256-GCM** serta dukungan salin/pindah lintas protokol melalui antrean latar belakang.
+- **LAN Discovery Scanner:** Pindai subnet lokal secara paralel untuk menemukan layanan aktif (FTP, SSH/SFTP, SMB, HTTP).
+- **Server Transfer Wi-Fi:** **HTTP File Server** (browsing, unduh, unggah *multipart* hingga 200 MB dengan PIN opsional) dan **LAN FTP Server** (PASV, validasi anti-*path traversal*).
+- **Terminal SSH Terpadu:** Konsol perintah jarak jauh melalui `mwiede/jsch` langsung dari perangkat.
+
 ---
 
 ## Izin, Installer & Mode Akses
+- **Akses Jaringan Lokal & Jarak Jauh:** Menggunakan `INTERNET`, `ACCESS_NETWORK_STATE`, dan `ACCESS_WIFI_STATE` khusus untuk koneksi mandiri **FTP/FTPS, SFTP, SMB2/3, WebDAV, SSH, LAN Scanner, serta Server HTTP/FTP Wi-Fi**. Tidak ada analitik, iklan, atau login cloud pihak ketiga.
 - **Akses Semua File:** Mendukung `MANAGE_EXTERNAL_STORAGE` (Android 11+) serta izin penyimpanan klasik (Android 7–10) untuk menjelajahi penyimpanan perangkat secara langsung, plus mode SAF opsional.
 - **Installer APK & Split Bundle:** Menginstal **`.apk`**, **`.apks`**, **`.xapk`**, **`.apkm`**, dan arsip split melalui `PackageInstaller.Session` (`REQUEST_INSTALL_PACKAGES`).
 - **Mode Shizuku (Non-Root):** Menggunakan **Shizuku API (`13.1.5`)** dan `UserService` AIDL untuk mengakses `/Android/data` & `/Android/obb` pada Android 11–16 tanpa root.
-- **Mode Root (`su`):** Shell root dengan escaping POSIX aman untuk menjelajahi `/`, `/data`, `/system`, operasi file, serta ubah izin (`chmod`).
-- **Penyimpanan lokal & enkripsi:** Keystore tetap tersimpan di penyimpanan internal aplikasi (`allowBackup="false"`); kata sandi *Quick Debug Key* dilindungi Android Keystore; cadangan `.kfbak` & file `.kfenc` terenkripsi AES-256-GCM.
+- **Mode Root (`su`):** Shell root dengan escaping POSIX aman untuk menjelajahi `/`, `/data`, `/system`, operasi file, ubah izin (`chmod`), **Symlink**, serta **Remount R/W** *(partisi EROFS modern tetap read-only di tingkat kernel)*.
+- **Penyimpanan lokal & enkripsi:** Keystore tetap tersimpan di penyimpanan internal aplikasi (`allowBackup="false"`); kata sandi *Quick Debug Key* dan profil remote dilindungi Android Keystore; cadangan `.kfbak`, file `.kfenc`, serta Brankas terenkripsi **AES-256-GCM**.
 
 ---
 
@@ -66,8 +82,11 @@ Pastikan izin workflow sudah aktif di *Settings → Actions → General → Work
 ---
 
 ## Teknologi
-- **Bahasa & UI:** Kotlin, Jetpack Compose, Material Design 3 (tema gelap adaptif)
-- **Signing & Kriptografi:** Google `apksig`, BouncyCastle (`bcprov` / `bcpkix`), pure Kotlin JKS engine, Android Keystore
+- **Bahasa & UI:** Kotlin, Jetpack Compose, Material Design 3 (tema terang/gelap/sistem netral)
+- **Signing & Kriptografi:** Google `apksig`, BouncyCastle (`bcprov` / `bcpkix`), pure Kotlin JKS engine, Android Keystore AES-256-GCM
+- **Arsip & Kompresi:** `zip4j`, Apache `commons-compress` (termasuk `SevenZFile`), Tukaani `xz`, `junrar`
+- **Jaringan & SSH:** `OkHttp` (WebDAV), Apache `commons-net` (FTP/FTPS), `mwiede/jsch` (SFTP/SSH), `smbj` (SMB2/3)
+- **Media & Metadata:** `androidx.exifinterface`, native `PdfRenderer`, `MediaMetadataRetriever`
 - **APK & Bytecode:** `ARSCLib`, `smali-dexlib2`, `baksmali`, `smali`
-- **Penyimpanan:** Room Database, Storage Access Framework (SAF)
+- **Penyimpanan:** Room Database, Storage Access Framework (SAF), `FileProvider`
 - **Build System:** Gradle (Kotlin DSL), auto-versioning `version.properties`, GitHub Actions
